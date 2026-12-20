@@ -35,13 +35,13 @@ export default function Header({
   return (
     <header className="sticky top-0 z-40 w-full bg-[#030712]/90 backdrop-blur-md border-b border-white/8">
       <div className="max-w-6xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
-        {/* Zone 1: Golden ONEWISH Logo */}
+        {/* Zone 1: Golden WISH TOGETHER Logo */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
           className="font-display text-base sm:text-xl font-extrabold tracking-[0.14em] sm:tracking-[0.18em] gold-gradient-text whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 rounded py-1"
         >
-          ONEWISH
+          WISH TOGETHER
         </button>
 
         {/* Zone 2 & 3: Compact Language selector, Unique Wish Code badge, Auth button, Settings */}

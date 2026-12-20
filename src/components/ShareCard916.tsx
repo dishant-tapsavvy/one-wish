@@ -281,7 +281,7 @@ export default function ShareCard916({
     ctx.textAlign = 'center';
     ctx.fillStyle = '#facc15';
     ctx.font = '800 44px Outfit, sans-serif';
-    ctx.fillText('ONEWISH', cx, 148);
+    ctx.fillText('WISH TOGETHER', cx, 148);
 
     ctx.fillStyle = '#cbd5e1';
     ctx.font = '600 22px Outfit, sans-serif';
@@ -474,7 +474,7 @@ export default function ShareCard916({
     const a = document.createElement('a');
     a.href = url;
     const codeSlug = myReferralDisplayCode ? wishCodeToLookupId(myReferralDisplayCode) : countryCode;
-    a.download = `ONEWISH-2027-${codeSlug}.png`;
+    a.download = `WISH TOGETHER-2027-${codeSlug}.png`;
     a.click();
     triggerShareReward();
   };
@@ -519,7 +519,7 @@ export default function ShareCard916({
   const handleNativeShare = async () => {
     if (navigator.share) {
       try {
-        await navigator.share({ title: 'ONEWISH 2027', text: t.whatsappSharePrompt, url: shareUrl });
+        await navigator.share({ title: 'WISH TOGETHER 2027', text: t.whatsappSharePrompt, url: shareUrl });
         triggerShareReward();
         return;
       } catch {
@@ -569,7 +569,7 @@ export default function ShareCard916({
             <canvas
               ref={canvasRef}
               className="w-full max-w-[260px] aspect-[9/16] rounded-2xl border border-amber-400/35 shadow-2xl"
-              aria-label="9:16 ONEWISH Share Card"
+              aria-label="9:16 WISH TOGETHER Share Card"
             />
           </div>
 

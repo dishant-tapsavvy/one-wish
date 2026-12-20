@@ -209,7 +209,7 @@ export default function AdminDashboard({
             RESTRICTED ADMIN CONSOLE
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            ONEWISH Control Center
+            WISH TOGETHER Control Center
           </h1>
         </div>
         <button

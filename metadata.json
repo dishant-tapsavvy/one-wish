@@ -1,5 +1,5 @@
 {
-  "name": "ONEWISH — The World's Biggest New Year Wish",
+  "name": "WISH TOGETHER — The World's Biggest New Year Wish",
   "description": "ONE WORLD. ONE MOMENT. ONE WISH. Join people across every country to share one personal wish for 1 January 2027 on an interactive 3D Earth.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

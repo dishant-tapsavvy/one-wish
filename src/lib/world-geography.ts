@@ -1124,7 +1124,7 @@ export function drawHorizontalEarth2D(params: {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    footerTitle || 'ONEWISH WORLD PAPER ATLAS  ·  1 JANUARY 2027  ·  EQUATORIAL PROJECTION',
+    footerTitle || 'WISH TOGETHER WORLD PAPER ATLAS  ·  1 JANUARY 2027  ·  EQUATORIAL PROJECTION',
     width * 0.5,
     height - Math.max(13, padBottom * 0.42),
   );

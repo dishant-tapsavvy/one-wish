@@ -173,7 +173,7 @@ export default function ListeningView({
       await reportPublicWish(reportTarget.uid, user.uid, reportReason);
       setReportTarget(null);
       setReportReason('');
-      setActionNotice('Report submitted to moderation team. Thank you for keeping ONEWISH safe.');
+      setActionNotice('Report submitted to moderation team. Thank you for keeping WISH TOGETHER safe.');
     } catch {
       setActionNotice('Could not submit report right now.');
     }

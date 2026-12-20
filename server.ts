@@ -189,7 +189,7 @@ async function startServer(): Promise<void> {
         params.append('line_items[0][price_data][unit_amount]', String(toSubunits(amount, currency)));
         params.append(
           'line_items[0][price_data][product_data][name]',
-          'ONEWISH 2027 Global Pass & Dual Star',
+          'WISH TOGETHER 2027 Global Pass & Dual Star',
         );
         params.append(
           'line_items[0][price_data][product_data][description]',
@@ -466,7 +466,7 @@ async function startServer(): Promise<void> {
 
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
-    console.log(`ONEWISH server listening on http://0.0.0.0:${port}`);
+    console.log(`WISH TOGETHER server listening on http://0.0.0.0:${port}`);
   });
 }
 

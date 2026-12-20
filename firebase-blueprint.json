@@ -32,7 +32,7 @@
     },
     "Participant": {
       "title": "Participant",
-      "description": "Verified ONEWISH participant record with country code, payment status, and privacy controls.",
+      "description": "Verified WISH TOGETHER participant record with country code, payment status, and privacy controls.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -339,7 +339,7 @@
     },
     "/participants/{uid}": {
       "schema": { "$ref": "#/entities/Participant" },
-      "description": "Verified ONEWISH participants"
+      "description": "Verified WISH TOGETHER participants"
     },
     "/earth_markers/{uid}": {
       "schema": { "$ref": "#/entities/EarthMarker" },

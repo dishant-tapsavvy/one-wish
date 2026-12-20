@@ -827,7 +827,7 @@ export async function registerVerifiedParticipant(params: {
         uid: params.uid,
         type: 'payment_confirmed',
         title: 'Participation Confirmed',
-        message: `Welcome to ONEWISH! Your permanent participant code is ${participantCode}.`,
+        message: `Welcome to WISH TOGETHER! Your permanent participant code is ${participantCode}.`,
         read: false,
         createdAt: now,
       };

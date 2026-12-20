@@ -323,7 +323,7 @@ export default function HomeView({
     const text = `${t.whatsappSharePrompt}`;
     if (navigator.share) {
       try {
-        await navigator.share({ title: 'ONEWISH', text, url: personalShareUrl });
+        await navigator.share({ title: 'WISH TOGETHER', text, url: personalShareUrl });
         onRecordShare?.();
         return;
       } catch {
@@ -679,7 +679,7 @@ export default function HomeView({
       <footer className="mt-10 pt-6 border-t border-white/8 w-full max-w-3xl flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
         <div className="flex items-center gap-2">
           <Globe className="w-3.5 h-3.5 text-amber-400/80" />
-          <span>ONEWISH · 1 January 2027</span>
+          <span>WISH TOGETHER · 1 January 2027</span>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-4">

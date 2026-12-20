@@ -642,7 +642,7 @@ function MainApp() {
       <main className="flex-1">
         {!authReady ? (
           <div className="min-h-[60vh] flex items-center justify-center">
-            <p className="font-display text-sm tracking-[0.2em] text-amber-300">ONEWISH</p>
+            <p className="font-display text-sm tracking-[0.2em] text-amber-300">WISH TOGETHER</p>
           </div>
         ) : (
           <>

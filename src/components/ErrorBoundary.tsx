@@ -23,7 +23,7 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('ONEWISH ErrorBoundary caught:', error, info);
+    console.error('WISH TOGETHER ErrorBoundary caught:', error, info);
   }
 
   public render(): ReactNode {
@@ -31,7 +31,7 @@ export default class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="min-h-screen bg-[#030712] text-slate-100 flex items-center justify-center p-6">
           <div className="max-w-md w-full p-6 rounded-2xl bg-slate-900 border border-amber-400/30 text-center space-y-4">
-            <h1 className="font-display text-xl font-bold text-amber-300">ONEWISH</h1>
+            <h1 className="font-display text-xl font-bold text-amber-300">WISH TOGETHER</h1>
             <p className="text-sm text-slate-300">
               Something interrupted your session. Please reload to continue.
             </p>

@@ -903,7 +903,7 @@ export default function OneWishView({
         key: orderData.keyId,
         amount: orderData.amountSubunits,
         currency: orderData.currency,
-        name: 'ONEWISH',
+        name: 'WISH TOGETHER',
         description: '2027 Global Registry Seal & Dual Star Plan (One-Time)',
         order_id: orderData.orderId,
         prefill: { email: user.email || '' },
