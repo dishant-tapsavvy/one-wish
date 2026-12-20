@@ -1,0 +1,393 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized platform administrator record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["super_admin", "moderator"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user account profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "preferredLanguage": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "wishCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^#[a-z]{2,4}[0-9]{1,8}$" },
+        "shareCount": { "type": "number" },
+        "joinedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "Participant": {
+      "title": "Participant",
+      "description": "Verified ONEWISH participant record with country code, payment status, and privacy controls.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^(#[a-z]{2,4}[0-9]{1,8}|[A-Z]{2}-OW-[0-9]{6})$" },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "countryName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "amountPaid": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "failed", "refunded"] },
+        "paymentProvider": { "type": "string", "enum": ["stripe", "razorpay", "admin_grant"] },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "referralCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^(#[a-zA-Z]{2,4}[0-9]{1,8}|[A-Z0-9\\-]+)$" },
+        "referredByCode": { "type": "string", "maxLength": 20 },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "referralCount": { "type": "number" },
+        "locationSharingEnabled": { "type": "boolean" },
+        "nameOnGlobeConsent": { "type": "boolean" },
+        "publicDotName": { "type": "string", "maxLength": 32 },
+        "approxLat": { "type": "number" },
+        "approxLng": { "type": "number" },
+        "approxCity": { "type": "string", "maxLength": 80 },
+        "suspended": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "participantCode",
+        "countryCode",
+        "countryName",
+        "currency",
+        "amountPaid",
+        "paymentStatus",
+        "paymentProvider",
+        "transactionId",
+        "referralCode",
+        "referralCount",
+        "locationSharingEnabled",
+        "suspended",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EarthMarker": {
+      "title": "EarthMarker",
+      "description": "Publicly visible approximate city-level globe marker (zero PII, explicit consent only).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "approxLat": { "type": "number" },
+        "approxLng": { "type": "number" },
+        "hasWish": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "publicName": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "countryCode", "approxLat", "approxLng", "hasWish", "active", "updatedAt"]
+    },
+    "Wish": {
+      "title": "Wish",
+      "description": "Personal 2027 New Year wish tied to a verified participant.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^(#[a-z]{2,4}[0-9]{1,8}|[A-Z]{2}-OW-[0-9]{6})$" },
+        "text": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "newYearWishText": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Love and Family",
+            "Happiness",
+            "Health",
+            "Career and Success",
+            "Education",
+            "Peace",
+            "Dreams and Personal Goals",
+            "Other"
+          ]
+        },
+        "language": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "isPublic": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["scheduled", "released", "hidden", "removed"] },
+        "countryCode": { "type": "string", "maxLength": 2 },
+        "countryName": { "type": "string", "maxLength": 80 },
+        "countryConsent": { "type": "boolean" },
+        "locationSharingEnabled": { "type": "boolean" },
+        "heartsCount": { "type": "number" },
+        "reportCount": { "type": "number" },
+        "shareCount": { "type": "number" },
+        "joinedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "participantCode",
+        "text",
+        "category",
+        "language",
+        "isPublic",
+        "status",
+        "countryConsent",
+        "locationSharingEnabled",
+        "heartsCount",
+        "reportCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WishHeart": {
+      "title": "WishHeart",
+      "description": "Appreciation heart marker on a public wish.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "PaymentRecord",
+      "description": "One-time participation payment ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantCode": { "type": "string", "maxLength": 20 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "amount": { "type": "number" },
+        "providerFeeEstimate": { "type": "number" },
+        "provider": { "type": "string", "enum": ["stripe", "razorpay", "admin_grant"] },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "paid", "failed", "refunded"] },
+        "failureReason": { "type": "string", "maxLength": 300 },
+        "refundReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "countryCode", "currency", "amount", "provider", "transactionId", "status", "createdAt", "updatedAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Referral attribution and conversion audit record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referrerCode": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^(#[a-zA-Z]{2,4}[0-9]{1,8}|[A-Z0-9\\-]+)$" },
+        "referredUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredParticipantCode": { "type": "string", "maxLength": 20 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "paymentStatus": { "type": "string", "enum": ["pending", "paid", "failed", "refunded"] },
+        "conversionStatus": { "type": "string", "enum": ["pending", "converted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "referrerUid", "referrerCode", "referredUid", "countryCode", "paymentStatus", "conversionStatus", "createdAt", "updatedAt"]
+    },
+    "ReferralCodeLookup": {
+      "title": "ReferralCodeLookup",
+      "description": "Non-PII lookup index mapping a referral code to its owner UID.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 20, "pattern": "^[A-Z0-9\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "createdAt"]
+    },
+    "CountryCounter": {
+      "title": "CountryCounter",
+      "description": "Atomic sequence counter and aggregate stats per country.",
+      "type": "object",
+      "properties": {
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "countryName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "lastSeq": { "type": "number" },
+        "paidCount": { "type": "number" },
+        "wishCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["countryCode", "countryName", "lastSeq", "paidCount", "wishCount", "updatedAt"]
+    },
+    "GlobalStats": {
+      "title": "GlobalStats",
+      "description": "Real-time aggregate counters derived from verified Firestore records.",
+      "type": "object",
+      "properties": {
+        "peopleJoined": { "type": "number" },
+        "wishesSubmitted": { "type": "number" },
+        "countriesCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["peopleJoined", "wishesSubmitted", "countriesCount", "updatedAt"]
+    },
+    "GlobalSettings": {
+      "title": "GlobalSettings",
+      "description": "Admin-configurable platform settings, pricing table, languages, and event messaging.",
+      "type": "object",
+      "properties": {
+        "maxWishChars": { "type": "number" },
+        "allowWishEditBeforeEvent": { "type": "boolean" },
+        "locationSharingEnabled": { "type": "boolean" },
+        "stripeEnabled": { "type": "boolean" },
+        "razorpayEnabled": { "type": "boolean" },
+        "eventTimestampUtc": { "type": "string", "maxLength": 40 },
+        "eventHeadline": { "type": "string", "maxLength": 200 },
+        "eventSubtext": { "type": "string", "maxLength": 500 },
+        "celebrationMessage": { "type": "string", "maxLength": 500 },
+        "enabledLanguages": { "type": "array" },
+        "countryPricingJson": { "type": "string", "maxLength": 8000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "maxWishChars",
+        "allowWishEditBeforeEvent",
+        "locationSharingEnabled",
+        "stripeEnabled",
+        "razorpayEnabled",
+        "eventTimestampUtc",
+        "eventHeadline",
+        "eventSubtext",
+        "celebrationMessage",
+        "enabledLanguages",
+        "countryPricingJson",
+        "updatedAt"
+      ]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "User-submitted report on a public wish for admin moderation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "wishUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "wishUid", "reporterUid", "reason", "status", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Participant notification including 2027 event release completion.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["payment_confirmed", "wish_scheduled", "event_completed", "system"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "type", "title", "message", "read", "createdAt"]
+    },
+    "DualStarLink": {
+      "title": "DualStarLink",
+      "description": "Gifted linked wish connecting two city pins across the 3D Earth.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderLabel": { "type": "string", "maxLength": 60 },
+        "senderCity": { "type": "string", "maxLength": 80 },
+        "senderCountryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "senderLat": { "type": "number" },
+        "senderLng": { "type": "number" },
+        "recipientLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "recipientNameConsent": { "type": "boolean" },
+        "recipientCity": { "type": "string", "maxLength": 80 },
+        "recipientCountryCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[A-Z]{2}$" },
+        "recipientLat": { "type": "number" },
+        "recipientLng": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "provider": { "type": "string", "enum": ["stripe", "razorpay", "admin_grant"] },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "recipientSubscriptionPaid": { "type": "boolean" },
+        "recipientTransactionId": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "recipientProvider": { "type": "string", "enum": ["stripe", "razorpay", "admin_grant"] },
+        "status": { "type": "string", "enum": ["active", "claimed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "senderUid", "senderCity", "senderCountryCode", "senderLat", "senderLng",
+        "recipientLabel", "recipientCity", "recipientCountryCode", "recipientLat", "recipientLng",
+        "transactionId", "provider", "status", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin role documents"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles"
+    },
+    "/participants/{uid}": {
+      "schema": { "$ref": "#/entities/Participant" },
+      "description": "Verified ONEWISH participants"
+    },
+    "/earth_markers/{uid}": {
+      "schema": { "$ref": "#/entities/EarthMarker" },
+      "description": "Blurred non-PII public Earth participant markers"
+    },
+    "/wishes/{uid}": {
+      "schema": { "$ref": "#/entities/Wish" },
+      "description": "Primary New Year wishes per participant"
+    },
+    "/wishes/{wishUid}/hearts/{uid}": {
+      "schema": { "$ref": "#/entities/WishHeart" },
+      "description": "Wish appreciation hearts"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Participation payment transactions"
+    },
+    "/referrals/{referralId}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Referral attribution and conversion records"
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCodeLookup" },
+      "description": "Non-PII referral code lookup"
+    },
+    "/country_counters/{countryCode}": {
+      "schema": { "$ref": "#/entities/CountryCounter" },
+      "description": "Country-specific atomic participant code sequences"
+    },
+    "/stats/{docId}": {
+      "schema": { "$ref": "#/entities/GlobalStats" },
+      "description": "Live global counters document"
+    },
+    "/settings/{docId}": {
+      "schema": { "$ref": "#/entities/GlobalSettings" },
+      "description": "Global platform configuration"
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Moderation reports on public wishes"
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Participant notifications"
+    },
+    "/dual_stars/{linkId}": {
+      "schema": { "$ref": "#/entities/DualStarLink" },
+      "description": "Gifted Dual Star linked wishes connecting two city pins"
+    }
+  }
+}

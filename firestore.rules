@@ -1,0 +1,609 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'shrutijivrak@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() >= 10 && val.size() <= 40;
+    }
+
+    function isValidWishCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 20 &&
+        code.matches('^(#[a-z]{2,4}[0-9]{1,8}|[A-Z]{2}-OW-[0-9]{6})$');
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'role', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+        data.role in ['super_admin', 'moderator'] &&
+        isValidIsoDate(data.createdAt);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'preferredLanguage', 'countryCode',
+          'wishCode', 'shareCount', 'joinedCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 254 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        data.preferredLanguage is string && data.preferredLanguage.size() >= 2 && data.preferredLanguage.size() <= 10 &&
+        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.matches('^[A-Z]{2}$'))) &&
+        (!('wishCode' in data) || (data.wishCode is string && data.wishCode.size() >= 4 && data.wishCode.size() <= 20 && data.wishCode.matches('^#[a-z]{2,4}[0-9]{1,8}$'))) &&
+        (!('shareCount' in data) || (data.shareCount is number && data.shareCount >= 0 && data.shareCount <= 1000000)) &&
+        (!('joinedCount' in data) || (data.joinedCount is number && data.joinedCount >= 0 && data.joinedCount <= 1000000)) &&
+        isValidIsoDate(data.createdAt) &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidParticipant(data) {
+      return data.keys().hasAll([
+          'uid', 'participantCode', 'countryCode', 'countryName', 'currency',
+          'amountPaid', 'paymentStatus', 'paymentProvider', 'transactionId',
+          'referralCode', 'referralCount', 'locationSharingEnabled', 'suspended',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'participantCode', 'countryCode', 'countryName', 'currency',
+          'amountPaid', 'paymentStatus', 'paymentProvider', 'transactionId',
+          'referralCode', 'referredByCode', 'referredByUid', 'referralCount',
+          'locationSharingEnabled', 'nameOnGlobeConsent', 'publicDotName',
+          'approxLat', 'approxLng', 'approxCity',
+          'suspended', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidWishCode(data.participantCode) &&
+        data.countryCode is string && data.countryCode.matches('^[A-Z]{2}$') &&
+        data.countryName is string && data.countryName.size() >= 2 && data.countryName.size() <= 80 &&
+        data.currency is string && data.currency.matches('^[A-Z]{3}$') &&
+        data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= 1000000 &&
+        data.paymentStatus in ['pending', 'paid', 'failed', 'refunded'] &&
+        data.paymentProvider in ['stripe', 'razorpay', 'admin_grant'] &&
+        data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 128 &&
+        data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 20 &&
+        data.referralCode.matches('^(#[a-zA-Z]{2,4}[0-9]{1,8}|[A-Z0-9\\-]+)$') &&
+        (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 20)) &&
+        (!('referredByUid' in data) || (data.referredByUid is string && data.referredByUid.size() <= 128)) &&
+        data.referralCount is number && data.referralCount >= 0 &&
+        data.locationSharingEnabled is bool &&
+        (!('nameOnGlobeConsent' in data) || data.nameOnGlobeConsent is bool) &&
+        (!('publicDotName' in data) || (data.publicDotName is string && data.publicDotName.size() <= 32)) &&
+        (!('approxLat' in data) || (data.approxLat is number && data.approxLat >= -90 && data.approxLat <= 90)) &&
+        (!('approxLng' in data) || (data.approxLng is number && data.approxLng >= -180 && data.approxLng <= 180)) &&
+        (!('approxCity' in data) || (data.approxCity is string && data.approxCity.size() <= 80)) &&
+        data.suspended is bool &&
+        isValidIsoDate(data.createdAt) &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidEarthMarker(data) {
+      return data.keys().hasAll(['uid', 'countryCode', 'approxLat', 'approxLng', 'hasWish', 'active', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'countryCode', 'approxLat', 'approxLng', 'hasWish', 'active', 'publicName', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.countryCode is string && data.countryCode.matches('^[A-Z]{2}$') &&
+        data.approxLat is number && data.approxLat >= -90 && data.approxLat <= 90 &&
+        data.approxLng is number && data.approxLng >= -180 && data.approxLng <= 180 &&
+        data.hasWish is bool &&
+        data.active is bool &&
+        (!('publicName' in data) || (data.publicName is string && data.publicName.size() <= 32)) &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidWish(data) {
+      return data.keys().hasAll([
+          'uid', 'participantCode', 'text', 'category', 'language',
+          'isPublic', 'status', 'countryConsent', 'locationSharingEnabled',
+          'heartsCount', 'reportCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'participantCode', 'text', 'newYearWishText', 'category', 'language',
+          'isPublic', 'status', 'countryCode', 'countryName', 'countryConsent',
+          'locationSharingEnabled', 'heartsCount', 'reportCount', 'shareCount', 'joinedCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidWishCode(data.participantCode) &&
+        data.text is string && data.text.size() >= 3 && data.text.size() <= 1000 &&
+        (!('newYearWishText' in data) || (data.newYearWishText is string && data.newYearWishText.size() >= 1 && data.newYearWishText.size() <= 500)) &&
+        data.category in [
+          'Love and Family', 'Happiness', 'Health', 'Career and Success',
+          'Education', 'Peace', 'Dreams and Personal Goals', 'Other'
+        ] &&
+        data.language is string && data.language.size() >= 2 && data.language.size() <= 10 &&
+        data.isPublic is bool &&
+        data.status in ['scheduled', 'released', 'hidden', 'removed'] &&
+        (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() <= 2)) &&
+        (!('countryName' in data) || (data.countryName is string && data.countryName.size() <= 80)) &&
+        data.countryConsent is bool &&
+        data.locationSharingEnabled is bool &&
+        data.heartsCount is number && data.heartsCount >= 0 &&
+        data.reportCount is number && data.reportCount >= 0 &&
+        (!('shareCount' in data) || (data.shareCount is number && data.shareCount >= 0 && data.shareCount <= 1000000)) &&
+        (!('joinedCount' in data) || (data.joinedCount is number && data.joinedCount >= 0 && data.joinedCount <= 1000000)) &&
+        isValidIsoDate(data.createdAt) &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['id', 'uid', 'countryCode', 'currency', 'amount', 'provider', 'transactionId', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'participantCode', 'countryCode', 'currency', 'amount', 'providerFeeEstimate', 'provider', 'transactionId', 'status', 'failureReason', 'refundReason', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.uid) &&
+        (!('participantCode' in data) || (data.participantCode is string && data.participantCode.size() <= 20)) &&
+        data.countryCode is string && data.countryCode.matches('^[A-Z]{2}$') &&
+        data.currency is string && data.currency.matches('^[A-Z]{3}$') &&
+        data.amount is number && data.amount >= 0 && data.amount <= 1000000 &&
+        (!('providerFeeEstimate' in data) || (data.providerFeeEstimate is number && data.providerFeeEstimate >= 0)) &&
+        data.provider in ['stripe', 'razorpay', 'admin_grant'] &&
+        data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 128 &&
+        data.status in ['pending', 'paid', 'failed', 'refunded'] &&
+        (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 300)) &&
+        (!('refundReason' in data) || (data.refundReason is string && data.refundReason.size() <= 300)) &&
+        isValidIsoDate(data.createdAt) &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll(['id', 'referrerUid', 'referrerCode', 'referredUid', 'countryCode', 'paymentStatus', 'conversionStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'referrerUid', 'referrerCode', 'referredUid', 'referredParticipantCode', 'countryCode', 'paymentStatus', 'conversionStatus', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.referrerUid) &&
+        data.referrerCode is string && data.referrerCode.size() >= 4 && data.referrerCode.size() <= 20 &&
+        data.referrerCode.matches('^(#[a-zA-Z]{2,4}[0-9]{1,8}|[A-Z0-9\\-]+)$') &&
+        isValidId(data.referredUid) &&
+        (!('referredParticipantCode' in data) || (data.referredParticipantCode is string && data.referredParticipantCode.size() <= 20)) &&
+        data.countryCode is string && data.countryCode.matches('^[A-Z]{2}$') &&
+        data.paymentStatus in ['pending', 'paid', 'failed', 'refunded'] &&
+        data.conversionStatus in ['pending', 'converted', 'rejected'] &&
+        isValidIsoDate(data.createdAt) &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidCountryCounter(data) {
+      return data.keys().hasAll(['countryCode', 'countryName', 'lastSeq', 'paidCount', 'wishCount', 'updatedAt']) &&
+        data.keys().hasOnly(['countryCode', 'countryName', 'lastSeq', 'paidCount', 'wishCount', 'updatedAt']) &&
+        data.countryCode is string && data.countryCode.matches('^[A-Z]{2}$') &&
+        data.countryName is string && data.countryName.size() >= 2 && data.countryName.size() <= 80 &&
+        data.lastSeq is number && data.lastSeq >= 0 &&
+        data.paidCount is number && data.paidCount >= 0 &&
+        data.wishCount is number && data.wishCount >= 0 &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidGlobalStats(data) {
+      return data.keys().hasAll(['peopleJoined', 'wishesSubmitted', 'countriesCount', 'updatedAt']) &&
+        data.keys().hasOnly(['peopleJoined', 'wishesSubmitted', 'countriesCount', 'updatedAt']) &&
+        data.peopleJoined is number && data.peopleJoined >= 0 &&
+        data.wishesSubmitted is number && data.wishesSubmitted >= 0 &&
+        data.countriesCount is number && data.countriesCount >= 0 &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidGlobalSettings(data) {
+      return data.keys().hasAll([
+          'maxWishChars', 'allowWishEditBeforeEvent', 'locationSharingEnabled',
+          'stripeEnabled', 'razorpayEnabled', 'eventTimestampUtc', 'eventHeadline',
+          'eventSubtext', 'celebrationMessage', 'enabledLanguages', 'countryPricingJson', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'maxWishChars', 'allowWishEditBeforeEvent', 'locationSharingEnabled',
+          'stripeEnabled', 'razorpayEnabled', 'eventTimestampUtc', 'eventHeadline',
+          'eventSubtext', 'celebrationMessage', 'enabledLanguages', 'countryPricingJson', 'updatedAt'
+        ]) &&
+        data.maxWishChars is number && data.maxWishChars >= 50 && data.maxWishChars <= 1000 &&
+        data.allowWishEditBeforeEvent is bool &&
+        data.locationSharingEnabled is bool &&
+        data.stripeEnabled is bool &&
+        data.razorpayEnabled is bool &&
+        data.eventTimestampUtc is string && data.eventTimestampUtc.size() <= 40 &&
+        data.eventHeadline is string && data.eventHeadline.size() <= 200 &&
+        data.eventSubtext is string && data.eventSubtext.size() <= 500 &&
+        data.celebrationMessage is string && data.celebrationMessage.size() <= 500 &&
+        data.enabledLanguages is list && data.enabledLanguages.size() > 0 && data.enabledLanguages.size() <= 30 && data.enabledLanguages[0] is string &&
+        data.countryPricingJson is string && data.countryPricingJson.size() <= 8000 &&
+        isValidIsoDate(data.updatedAt);
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['id', 'wishUid', 'reporterUid', 'reason', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'wishUid', 'reporterUid', 'reason', 'status', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.wishUid) &&
+        isValidId(data.reporterUid) &&
+        data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300 &&
+        data.status in ['open', 'resolved', 'dismissed'] &&
+        isValidIsoDate(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'uid', 'type', 'title', 'message', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'type', 'title', 'message', 'read', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.uid) &&
+        data.type in ['payment_confirmed', 'wish_scheduled', 'event_completed', 'system'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.read is bool &&
+        isValidIsoDate(data.createdAt);
+    }
+
+    function isValidDualStar(data) {
+      return data.keys().hasAll([
+          'id', 'senderUid', 'senderCity', 'senderCountryCode', 'senderLat', 'senderLng',
+          'recipientLabel', 'recipientCity', 'recipientCountryCode', 'recipientLat', 'recipientLng',
+          'transactionId', 'provider', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'senderUid', 'senderLabel', 'senderCity', 'senderCountryCode', 'senderLat', 'senderLng',
+          'recipientLabel', 'recipientNameConsent', 'recipientCity', 'recipientCountryCode', 'recipientLat', 'recipientLng',
+          'note', 'transactionId', 'provider', 'claimedByUid',
+          'recipientSubscriptionPaid', 'recipientTransactionId', 'recipientProvider',
+          'status', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.senderUid) &&
+        (!('senderLabel' in data) || (data.senderLabel is string && data.senderLabel.size() <= 60)) &&
+        data.senderCity is string && data.senderCity.size() >= 1 && data.senderCity.size() <= 80 &&
+        data.senderCountryCode is string && data.senderCountryCode.matches('^[A-Z]{2}$') &&
+        data.senderLat is number && data.senderLat >= -90 && data.senderLat <= 90 &&
+        data.senderLng is number && data.senderLng >= -180 && data.senderLng <= 180 &&
+        data.recipientLabel is string && data.recipientLabel.size() >= 1 && data.recipientLabel.size() <= 60 &&
+        (!('recipientNameConsent' in data) || data.recipientNameConsent is bool) &&
+        data.recipientCity is string && data.recipientCity.size() >= 1 && data.recipientCity.size() <= 80 &&
+        data.recipientCountryCode is string && data.recipientCountryCode.matches('^[A-Z]{2}$') &&
+        data.recipientLat is number && data.recipientLat >= -90 && data.recipientLat <= 90 &&
+        data.recipientLng is number && data.recipientLng >= -180 && data.recipientLng <= 180 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 240)) &&
+        data.transactionId is string && data.transactionId.size() >= 4 && data.transactionId.size() <= 128 &&
+        data.provider in ['stripe', 'razorpay', 'admin_grant'] &&
+        (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() <= 128)) &&
+        (!('recipientSubscriptionPaid' in data) || data.recipientSubscriptionPaid is bool) &&
+        (!('recipientTransactionId' in data) || (data.recipientTransactionId is string && data.recipientTransactionId.size() >= 4 && data.recipientTransactionId.size() <= 128)) &&
+        (!('recipientProvider' in data) || data.recipientProvider in ['stripe', 'razorpay', 'admin_grant']) &&
+        data.status in ['active', 'claimed'] &&
+        isValidIsoDate(data.createdAt);
+    }
+
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isAdmin() && isValidAdminUser(incoming());
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isSignedIn() && request.auth.uid == uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == uid &&
+        (!('shareCount' in incoming()) || incoming().shareCount == 0) &&
+        (!('joinedCount' in incoming()) || incoming().joinedCount == 0);
+      allow update: if isValidId(uid) && isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'preferredLanguage', 'countryCode', 'wishCode', 'shareCount', 'updatedAt'
+            ]) &&
+            (!('wishCode' in existing()) || ('wishCode' in incoming() && incoming().wishCode == existing().wishCode)) &&
+            (
+              !('shareCount' in incoming()) ||
+              (!('shareCount' in existing()) && incoming().shareCount <= 10) ||
+              ('shareCount' in existing() && incoming().shareCount >= existing().shareCount && incoming().shareCount <= existing().shareCount + 10)
+            )
+          ) ||
+          (
+            request.auth.uid != uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['joinedCount', 'updatedAt']) &&
+            'joinedCount' in incoming() &&
+            (
+              (!('joinedCount' in existing()) && incoming().joinedCount == 1) ||
+              ('joinedCount' in existing() && incoming().joinedCount == existing().joinedCount + 1)
+            ) &&
+            existsAfter(/databases/$(database)/documents/referrals/$(('join_' + request.auth.uid + '_' + uid)))
+          )
+        );
+    }
+
+    match /participants/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin()) &&
+        isValidParticipant(incoming()) &&
+        incoming().uid == uid &&
+        (!('referredByUid' in incoming()) || incoming().referredByUid != request.auth.uid) &&
+        (isAdmin() || (incoming().suspended == false && incoming().referralCount == 0 && incoming().paymentStatus == 'paid'));
+      allow update: if isValidId(uid) && isSignedIn() && isValidParticipant(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().participantCode == existing().participantCode &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == uid &&
+            existing().suspended == false &&
+            incoming().suspended == false &&
+            incoming().referralCount == existing().referralCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'locationSharingEnabled', 'nameOnGlobeConsent', 'publicDotName',
+              'approxLat', 'approxLng', 'approxCity', 'updatedAt'
+            ])
+          )
+        );
+    }
+
+    match /earth_markers/{uid} {
+      allow get: if isValidId(uid) && (existing().active == true || (isSignedIn() && request.auth.uid == uid) || isAdmin());
+      allow list: if existing().active == true || isAdmin();
+      allow create: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin()) && isValidEarthMarker(incoming()) && incoming().uid == uid;
+      allow update: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin()) && isValidEarthMarker(incoming()) && incoming().uid == existing().uid;
+      allow delete: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+    }
+
+    match /wishes/{uid} {
+      allow get: if isValidId(uid) && (
+        (existing().isPublic == true && (existing().status == 'scheduled' || existing().status == 'released')) ||
+        (isSignedIn() && existing().uid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if (existing().isPublic == true && (existing().status == 'scheduled' || existing().status == 'released')) ||
+        (isSignedIn() && existing().uid == request.auth.uid) ||
+        isAdmin();
+      allow create: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin()) &&
+        isValidWish(incoming()) &&
+        incoming().uid == uid &&
+        incoming().heartsCount == 0 &&
+        incoming().reportCount == 0 &&
+        (!('shareCount' in incoming()) || incoming().shareCount >= 0) &&
+        (
+          isAdmin() ||
+          !('joinedCount' in incoming()) ||
+          incoming().joinedCount == 0 ||
+          (
+            exists(/databases/$(database)/documents/users/$(uid)) &&
+            'joinedCount' in get(/databases/$(database)/documents/users/$(uid)).data &&
+            incoming().joinedCount == get(/databases/$(database)/documents/users/$(uid)).data.joinedCount
+          )
+        ) &&
+        (
+          existsAfter(/databases/$(database)/documents/users/$(uid)) ||
+          existsAfter(/databases/$(database)/documents/participants/$(uid))
+        );
+      allow update: if isValidId(uid) && isSignedIn() && isValidWish(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().participantCode == existing().participantCode &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == uid &&
+            existing().status == 'scheduled' &&
+            incoming().status == 'scheduled' &&
+            incoming().heartsCount == existing().heartsCount &&
+            incoming().reportCount == existing().reportCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'text', 'newYearWishText', 'category', 'language', 'isPublic', 'countryCode',
+              'countryName', 'countryConsent', 'locationSharingEnabled', 'shareCount', 'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid == uid &&
+            (existing().status == 'scheduled' || existing().status == 'released') &&
+            incoming().status == existing().status &&
+            incoming().heartsCount == existing().heartsCount &&
+            incoming().reportCount == existing().reportCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isPublic', 'countryCode', 'countryName', 'countryConsent', 'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['shareCount', 'updatedAt']) &&
+            'shareCount' in incoming() &&
+            (
+              (!('shareCount' in existing()) && incoming().shareCount <= 10) ||
+              ('shareCount' in existing() && incoming().shareCount >= existing().shareCount && incoming().shareCount <= existing().shareCount + 10)
+            )
+          ) ||
+          (
+            request.auth.uid != uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['joinedCount', 'updatedAt']) &&
+            'joinedCount' in incoming() &&
+            (
+              (!('joinedCount' in existing()) && incoming().joinedCount == 1) ||
+              ('joinedCount' in existing() && incoming().joinedCount == existing().joinedCount + 1)
+            ) &&
+            existsAfter(/databases/$(database)/documents/referrals/$(('join_' + request.auth.uid + '_' + uid)))
+          ) ||
+          (
+            existing().isPublic == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['heartsCount']) &&
+            incoming().heartsCount == existing().heartsCount + 1 &&
+            existsAfter(/databases/$(database)/documents/wishes/$(uid)/hearts/$(request.auth.uid))
+          ) ||
+          (
+            existing().isPublic == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['reportCount']) &&
+            incoming().reportCount == existing().reportCount + 1
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+
+      match /hearts/{heartUid} {
+        allow get: if isValidId(uid) && isValidId(heartUid) && isSignedIn() && (request.auth.uid == heartUid || isAdmin());
+        allow create: if isValidId(uid) && isValidId(heartUid) && isSignedIn() && request.auth.uid == heartUid &&
+          incoming().keys().hasAll(['uid', 'createdAt']) &&
+          incoming().keys().hasOnly(['uid', 'createdAt']) &&
+          incoming().uid == heartUid &&
+          isValidIsoDate(incoming().createdAt) &&
+          exists(/databases/$(database)/documents/wishes/$(uid));
+      }
+    }
+
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(paymentId) && isSignedIn() && (incoming().uid == request.auth.uid || isAdmin()) && isValidPaymentRecord(incoming());
+      allow update: if isValidId(paymentId) && isAdmin() && isValidPaymentRecord(incoming());
+    }
+
+    match /referrals/{referralId} {
+      allow get: if isValidId(referralId) && isSignedIn() && (existing().referrerUid == request.auth.uid || existing().referredUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().referrerUid == request.auth.uid || existing().referredUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(referralId) && isSignedIn() && (incoming().referredUid == request.auth.uid || isAdmin()) &&
+        incoming().referrerUid != incoming().referredUid &&
+        isValidReferralRecord(incoming());
+      allow update: if isValidId(referralId) && isAdmin() && isValidReferralRecord(incoming());
+    }
+
+    match /referral_codes/{code} {
+      allow get: if isValidId(code);
+      allow list: if isAdmin();
+      allow create: if isValidId(code) && isSignedIn() &&
+        incoming().keys().hasAll(['code', 'ownerUid', 'createdAt']) &&
+        incoming().keys().hasOnly(['code', 'ownerUid', 'createdAt']) &&
+        incoming().code == code &&
+        incoming().ownerUid == request.auth.uid &&
+        isValidIsoDate(incoming().createdAt);
+    }
+
+    match /country_counters/{countryCode} {
+      allow get: if isValidId(countryCode);
+      allow list: if true;
+      allow create: if isValidId(countryCode) && isSignedIn() && isValidCountryCounter(incoming()) && incoming().countryCode == countryCode &&
+        (isAdmin() || (
+          incoming().lastSeq <= 1 &&
+          incoming().paidCount <= 1 &&
+          incoming().wishCount <= 1 &&
+          (
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+            existsAfter(/databases/$(database)/documents/participants/$(request.auth.uid))
+          )
+        ));
+      allow update: if isValidId(countryCode) && isSignedIn() && isValidCountryCounter(incoming()) && incoming().countryCode == existing().countryCode &&
+        (isAdmin() || (
+          (
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+            existsAfter(/databases/$(database)/documents/participants/$(request.auth.uid))
+          ) &&
+          incoming().lastSeq >= existing().lastSeq && incoming().lastSeq <= existing().lastSeq + 1 &&
+          incoming().paidCount >= existing().paidCount && incoming().paidCount <= existing().paidCount + 1 &&
+          incoming().wishCount >= existing().wishCount && incoming().wishCount <= existing().wishCount + 1
+        ));
+    }
+
+    match /stats/{docId} {
+      allow get: if docId == 'global';
+      allow list: if false;
+      allow create: if docId == 'global' && isSignedIn() && isValidGlobalStats(incoming()) &&
+        (isAdmin() || (
+          incoming().peopleJoined <= 1 &&
+          incoming().wishesSubmitted <= 1 &&
+          incoming().countriesCount <= 1 &&
+          (
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+            existsAfter(/databases/$(database)/documents/participants/$(request.auth.uid))
+          )
+        ));
+      allow update: if docId == 'global' && isSignedIn() && isValidGlobalStats(incoming()) &&
+        (isAdmin() || (
+          (
+            existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+            existsAfter(/databases/$(database)/documents/participants/$(request.auth.uid))
+          ) &&
+          incoming().peopleJoined >= existing().peopleJoined && incoming().peopleJoined <= existing().peopleJoined + 1 &&
+          incoming().wishesSubmitted >= existing().wishesSubmitted && incoming().wishesSubmitted <= existing().wishesSubmitted + 1 &&
+          incoming().countriesCount >= existing().countriesCount && incoming().countriesCount <= existing().countriesCount + 1
+        ));
+    }
+
+    match /settings/{docId} {
+      allow get: if docId == 'global';
+      allow create, update: if docId == 'global' && isAdmin() && isValidGlobalSettings(incoming());
+    }
+
+    match /reports/{reportId} {
+      allow get, list, update, delete: if isAdmin();
+      allow create: if isValidId(reportId) && isSignedIn() && incoming().reporterUid == request.auth.uid && incoming().status == 'open' && isValidReport(incoming());
+    }
+
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(notifId) && isSignedIn() && (incoming().uid == request.auth.uid || isAdmin()) && isValidNotification(incoming());
+      allow update: if isValidId(notifId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']) && incoming().read is bool;
+    }
+
+    match /dual_stars/{linkId} {
+      allow get: if isValidId(linkId);
+      allow list: if isSignedIn() && (existing().senderUid == request.auth.uid || existing().claimedByUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(linkId) && isSignedIn() && (incoming().senderUid == request.auth.uid || isAdmin()) &&
+        isValidDualStar(incoming()) &&
+        (isAdmin() || (!('recipientSubscriptionPaid' in incoming()) || incoming().recipientSubscriptionPaid == false));
+      allow update: if isValidId(linkId) && isSignedIn() && isValidDualStar(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().transactionId == existing().transactionId &&
+        incoming().createdAt == existing().createdAt &&
+        (
+          isAdmin() ||
+          (
+            (existing().status == 'active' || existing().claimedByUid == request.auth.uid) &&
+            incoming().status == 'claimed' &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().recipientSubscriptionPaid == true &&
+            'recipientTransactionId' in incoming() &&
+            'recipientProvider' in incoming() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'claimedByUid',
+              'status',
+              'recipientLat',
+              'recipientLng',
+              'recipientCity',
+              'recipientCountryCode',
+              'recipientLabel',
+              'recipientNameConsent',
+              'recipientSubscriptionPaid',
+              'recipientTransactionId',
+              'recipientProvider'
+            ])
+          )
+        );
+    }
+  }
+}
