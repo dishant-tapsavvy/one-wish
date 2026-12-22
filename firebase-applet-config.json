@@ -1,12 +1,10 @@
 {
-  "projectId": "robotic-ensign-56t0w",
-  "appId": "1:221310543349:web:0ced1e5b162a6deb606cbc",
-  "apiKey": "AIzaSyC5JNgkMV3IjVvjnmunfrVBSaOM4P1xKe0",
-  "authDomain": "robotic-ensign-56t0w.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-8b7ebf99-a742-4973-9ae2-6aef6d251ec0",
-  "storageBucket": "robotic-ensign-56t0w.firebasestorage.app",
-  "messagingSenderId": "221310543349",
-  "measurementId": "",
-  "oAuthClientId": "221310543349-kp3avdhlrcnldf5k0h0q3acm7de0ia6e.apps.googleusercontent.com",
-  "recaptchaSiteKey": ""
+  "projectId": "one-wish-4f01f",
+  "appId": "1:539016874247:web:c8721e945de11fae581da2",
+  "apiKey": "AIzaSyAms3uKiEfPyBW1ubD0wGyQqI8O4i3_85c",
+  "authDomain": "one-wish-4f01f.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "one-wish-4f01f.firebasestorage.app",
+  "messagingSenderId": "539016874247",
+  "measurementId": "G-7577LZX9D1"
 }

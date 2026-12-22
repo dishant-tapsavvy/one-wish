@@ -18,3 +18,22 @@ View your app in AI Studio: https://ai.studio/apps/8b7ebf99-a742-4973-9ae2-6aef6
 2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
 3. Run the app:
    `npm run dev`
+
+## Deploy to Vercel
+
+Vercel builds the frontend with `npm run build` into `dist`. The `api/[...path].ts`
+function forwards `/api/*` requests to the Express API used by the local server.
+
+In the Firebase Console, add your deployed hostname (for example,
+`my-wish-together.vercel.app`, without `https://`) under **Authentication → Settings →
+Authorized domains**. Google sign-in will fail with `auth/unauthorized-domain` until
+this is done.
+
+Add payment and translation credentials under **Vercel → Project Settings → Environment
+Variables**, not in source code:
+
+- `STRIPE_SECRET_KEY` for Stripe checkout
+- `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` for Razorpay checkout
+- `GEMINI_API_KEY` for wish translation
+
+After changing Vercel environment variables, redeploy the project for them to take effect.

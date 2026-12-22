@@ -90,7 +90,7 @@ function signVerifiedReceipt(payload: string): string {
   return crypto.createHmac('sha256', PAYMENT_SIGNING_KEY).update(payload).digest('hex');
 }
 
-async function startServer(): Promise<void> {
+async function createApp(): Promise<ReturnType<typeof express>> {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json({ limit: '64kb' }));
@@ -449,25 +449,41 @@ async function startServer(): Promise<void> {
     express.static(path.resolve(__dirname, 'node_modules/@mediapipe/tasks-vision/wasm')),
   );
 
-  // Vite dev middleware or static production serving
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+  if (process.env.VERCEL !== '1') {
+    // Vite dev middleware or static production serving
+    if (process.env.NODE_ENV !== 'production') {
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
+    } else {
+      const distPath = path.resolve(__dirname, 'dist');
+      app.use(express.static(distPath));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    }
   }
 
+  return app;
+}
+
+const appPromise = createApp();
+
+async function startServer(): Promise<void> {
+  const app = await appPromise;
   const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
     console.log(`WISH TOGETHER server listening on http://0.0.0.0:${port}`);
   });
 }
 
-void startServer();
+export default async function handler(req: Request, res: Response): Promise<void> {
+  const app = await appPromise;
+  app(req, res);
+}
+
+if (process.env.VERCEL !== '1') {
+  void startServer();
+}
