@@ -170,7 +170,7 @@ export default function ShareCard916({
         const isSender = Boolean(currentUid && l.senderUid === currentUid);
         const recipientPaid = Boolean(l.recipientSubscriptionPaid);
         const visiblePartnerName = isSender
-          ? recipientPaid && l.recipientNameConsent !== false
+          ? recipientPaid && l.recipientNameConsent === true
             ? l.recipientLabel
             : undefined
           : l.senderLabel;
@@ -184,7 +184,7 @@ export default function ShareCard916({
           locked,
           ...(visiblePartnerName ? { label: visiblePartnerName } : {}),
           displayTitle: isSender
-            ? recipientPaid
+            ? recipientPaid && l.recipientNameConsent === true
               ? `${l.recipientLabel} (${l.recipientCity})`
               : `${l.recipientCity}`
             : `${l.senderLabel || l.senderCity} (${l.senderCountryCode})`,
@@ -647,7 +647,7 @@ export default function ShareCard916({
 
                   {includeDualLines && (
                     <div className="space-y-1">
-                      {activeCardTargets.slice(0, 3).map((line) => (
+                      {activeCardTargets.map((line) => (
                         <div
                           key={line.id}
                           className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-white/10"

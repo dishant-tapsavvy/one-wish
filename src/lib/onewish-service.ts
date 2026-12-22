@@ -1507,7 +1507,7 @@ export async function createDualStarLink(params: {
   provider: 'stripe' | 'razorpay' | 'admin_grant';
 }): Promise<DualStarLink> {
   const now = new Date().toISOString();
-  const id = `ds_${params.senderUid.slice(0, 8)}_${Date.now()}`;
+  const id = doc(collection(db, 'dual_stars')).id;
   const path = `dual_stars/${id}`;
   const cleanNote = params.note?.trim().slice(0, 240);
   const cleanSenderLabel = params.senderLabel?.trim().slice(0, 60);

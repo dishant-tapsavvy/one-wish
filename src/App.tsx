@@ -568,7 +568,7 @@ function MainApp() {
         toLng: l.recipientLng,
         ...(l.senderLabel ? { senderLabel: l.senderLabel } : {}),
         label: l.recipientLabel,
-        recipientShowName: Boolean(recipientPaid && l.recipientNameConsent !== false),
+        recipientShowName: Boolean(recipientPaid && l.recipientNameConsent === true),
         recipientLocked: !recipientPaid,
       };
     });
@@ -592,7 +592,7 @@ function MainApp() {
         toLng: viralSpot.dualLink.toLng,
         ...(viralSpot.dualLink.senderLabel ? { senderLabel: viralSpot.dualLink.senderLabel } : {}),
         label: viralSpot.dualLink.recipientLabel,
-        recipientShowName: Boolean(recipientPaid && viralSpot.dualLink.recipientNameConsent !== false),
+        recipientShowName: Boolean(recipientPaid && viralSpot.dualLink.recipientNameConsent === true),
         recipientLocked: !recipientPaid,
       });
     }

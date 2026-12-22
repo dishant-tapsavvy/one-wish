@@ -455,7 +455,7 @@ export default function MyWishView({
         label: unlockedDualLinks[0].recipientLabel,
         recipientShowName: Boolean(
           unlockedDualLinks[0].recipientSubscriptionPaid &&
-            unlockedDualLinks[0].recipientNameConsent !== false,
+            unlockedDualLinks[0].recipientNameConsent === true,
         ),
         recipientLocked: !unlockedDualLinks[0].recipientSubscriptionPaid,
       }

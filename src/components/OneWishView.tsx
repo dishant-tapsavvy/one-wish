@@ -71,6 +71,13 @@ interface PendingDualStarDraft {
   note: string;
 }
 
+interface DualRecipientDraft {
+  recipientLabel: string;
+  recipientCity: string;
+  recipientCountryCode: string;
+  note: string;
+}
+
 interface PendingDualStarClaim {
   linkId: string;
   recipientLat: number;
@@ -89,6 +96,8 @@ interface PendingUnifiedCheckout {
   publicDotName?: string;
   rawLat: number;
   rawLng: number;
+  dualDrafts?: PendingDualStarDraft[];
+  // Retained for checkout drafts created by older app versions.
   dualDraft?: PendingDualStarDraft;
   dualClaim?: PendingDualStarClaim;
 }
@@ -245,20 +254,18 @@ export default function OneWishView({
   const [dualSenderName, setDualSenderName] = useState<string>(
     participant?.publicDotName || draftWish?.publicDotName || '',
   );
-  const [recipientLabel, setRecipientLabel] = useState('');
-  const [recipientCountryCode, setRecipientCountryCode] = useState(() => {
-    const alt = countryCatalog.find((c) => c.code !== selectedCountry.code);
-    return alt ? alt.code : 'US';
+  const [dualRecipients, setDualRecipients] = useState<DualRecipientDraft[]>(() => {
+    const country = countryCatalog.find((c) => c.code !== selectedCountry.code) || selectedCountry;
+    return [{
+      recipientLabel: '',
+      recipientCountryCode: country.code,
+      recipientCity: country.city,
+      note: '',
+    }];
   });
-  const [recipientCity, setRecipientCity] = useState(() => {
-    const alt = countryCatalog.find((c) => c.code !== selectedCountry.code);
-    return alt ? alt.city : 'New York';
-  });
-  const [dualNote, setDualNote] = useState('');
   const [dualBusy, setDualBusy] = useState(false);
   const [dualError, setDualError] = useState<string | null>(null);
-  const [createdDualLink, setCreatedDualLink] = useState<DualStarLink | null>(null);
-  const [dualCopied, setDualCopied] = useState(false);
+  const [copiedDualLinkId, setCopiedDualLinkId] = useState<string | null>(null);
   const [refCodeCopied, setRefCodeCopied] = useState(false);
   const [refInviteCopied, setRefInviteCopied] = useState(false);
   const [claimedBanner, setClaimedBanner] = useState<string | null>(null);
@@ -304,10 +311,43 @@ export default function OneWishView({
     }
   }, [user?.email, reminderEmail]);
 
-  const recipientCountry = useMemo(
-    () => countryCatalog.find((c) => c.code === recipientCountryCode) || countryCatalog[0],
-    [countryCatalog, recipientCountryCode],
+  const sentDualLinks = useMemo(
+    () => dualLinks.filter((link) => link.senderUid === user?.uid),
+    [dualLinks, user?.uid],
   );
+
+  const updateDualRecipient = (index: number, updates: Partial<DualRecipientDraft>) => {
+    setDualRecipients((current) =>
+      current.map((recipient, currentIndex) =>
+        currentIndex === index ? { ...recipient, ...updates } : recipient,
+      ),
+    );
+  };
+
+  const addDualRecipient = () => {
+    const country = countryCatalog.find((c) => c.code !== selectedCountry.code) || selectedCountry;
+    setDualRecipients((current) => [
+      ...current,
+      {
+        recipientLabel: '',
+        recipientCountryCode: country.code,
+        recipientCity: country.city,
+        note: '',
+      },
+    ]);
+  };
+
+  const resetDualRecipients = () => {
+    const country = countryCatalog.find((c) => c.code !== selectedCountry.code) || selectedCountry;
+    setDualRecipients([
+      {
+        recipientLabel: '',
+        recipientCountryCode: country.code,
+        recipientCity: country.city,
+        note: '',
+      },
+    ]);
+  };
 
   // Scroll smoothly to unified plan / Dual Star section when requested via #dual-star-section hash
   useEffect(() => {
@@ -395,24 +435,24 @@ export default function OneWishView({
       );
     }
 
-    if (pending.dualDraft) {
+    const dualDrafts = pending.dualDrafts || (pending.dualDraft ? [pending.dualDraft] : []);
+    for (const draft of dualDrafts) {
       const link = await createDualStarLink({
         senderUid: activeUser.uid,
-        ...(pending.dualDraft.senderLabel ? { senderLabel: pending.dualDraft.senderLabel } : {}),
-        senderCity: pending.dualDraft.senderCity,
-        senderCountryCode: pending.dualDraft.senderCountryCode,
-        senderLat: pending.dualDraft.senderLat,
-        senderLng: pending.dualDraft.senderLng,
-        recipientLabel: pending.dualDraft.recipientLabel,
-        recipientCity: pending.dualDraft.recipientCity,
-        recipientCountryCode: pending.dualDraft.recipientCountryCode,
-        recipientLat: pending.dualDraft.recipientLat,
-        recipientLng: pending.dualDraft.recipientLng,
-        note: pending.dualDraft.note,
+        ...(draft.senderLabel ? { senderLabel: draft.senderLabel } : {}),
+        senderCity: draft.senderCity,
+        senderCountryCode: draft.senderCountryCode,
+        senderLat: draft.senderLat,
+        senderLng: draft.senderLng,
+        recipientLabel: draft.recipientLabel,
+        recipientCity: draft.recipientCity,
+        recipientCountryCode: draft.recipientCountryCode,
+        recipientLat: draft.recipientLat,
+        recipientLng: draft.recipientLng,
+        note: draft.note,
         transactionId,
         provider,
       });
-      setCreatedDualLink(link);
       onDualLinkCreated(link);
       setDualFocusSpot(
         computeSphericalMidpoint(
@@ -423,6 +463,7 @@ export default function OneWishView({
         ),
       );
     }
+    if (dualDrafts.length > 0) resetDualRecipients();
   };
 
   // Handle Stripe Checkout redirect return (?stripe_session_id=...)
@@ -743,30 +784,35 @@ export default function OneWishView({
       draftWish?.publicDotName ||
       undefined;
 
-    let dualDraft: PendingDualStarDraft | undefined;
+    let dualDrafts: PendingDualStarDraft[] | undefined;
     if (mode === 'plan' && wantDualStar) {
-      if (!recipientLabel.trim()) {
-        setPaymentError('Please enter who you are connecting with on Dual Star (e.g. Mom, Partner, Best Friend).');
+      if (dualRecipients.some((recipient) => !recipient.recipientLabel.trim())) {
+        setPaymentError('Please enter a name or role for every Dual Star friend.');
         return null;
       }
-      const destCoords = blurCoordinates(recipientCountry.lat, recipientCountry.lng);
       const cleanSenderLabel =
         allowDualSenderName && dualSenderName.trim()
           ? dualSenderName.trim().slice(0, 32)
           : resolvedDotName;
-      dualDraft = {
-        ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
-        senderCity: participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city,
-        senderCountryCode: participant?.countryCode || selectedCountry.code,
-        senderLat: originLat,
-        senderLng: originLng,
-        recipientLabel: recipientLabel.trim(),
-        recipientCity: recipientCity.trim() || recipientCountry.city,
-        recipientCountryCode: recipientCountry.code,
-        recipientLat: destCoords.approxLat,
-        recipientLng: destCoords.approxLng,
-        note: dualNote.trim(),
-      };
+      dualDrafts = dualRecipients.map((recipient) => {
+        const recipientCountry =
+          countryCatalog.find((country) => country.code === recipient.recipientCountryCode) ||
+          selectedCountry;
+        const destCoords = blurCoordinates(recipientCountry.lat, recipientCountry.lng);
+        return {
+          ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
+          senderCity: participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city,
+          senderCountryCode: participant?.countryCode || selectedCountry.code,
+          senderLat: originLat,
+          senderLng: originLng,
+          recipientLabel: recipient.recipientLabel.trim(),
+          recipientCity: recipient.recipientCity.trim() || recipientCountry.city,
+          recipientCountryCode: recipientCountry.code,
+          recipientLat: destCoords.approxLat,
+          recipientLng: destCoords.approxLng,
+          note: recipient.note.trim(),
+        };
+      });
     }
 
     let dualClaim: PendingDualStarClaim | undefined;
@@ -791,7 +837,7 @@ export default function OneWishView({
       ...(resolvedDotName ? { publicDotName: resolvedDotName } : {}),
       rawLat: originLat,
       rawLng: originLng,
-      ...(dualDraft ? { dualDraft } : {}),
+      ...(dualDrafts ? { dualDrafts } : {}),
       ...(dualClaim ? { dualClaim } : {}),
     };
   };
@@ -983,52 +1029,66 @@ export default function OneWishView({
   // Already-paid subscriber uses their existing active plan to connect a Dual Star recipient without paying again
   const handleConnectDualWithActivePlan = async () => {
     if (!user || !participant || participant.paymentStatus !== 'paid') return;
-    if (!recipientLabel.trim()) {
-      setDualError('Please enter who you are gifting this Dual Star to (e.g. Mom, Partner, Best Friend).');
+    if (dualRecipients.some((recipient) => !recipient.recipientLabel.trim())) {
+      setDualError('Please enter a name or role for every Dual Star friend.');
       return;
     }
     setDualBusy(true);
     setDualError(null);
+    let createdCount = 0;
     try {
       const originLat = liveCoords?.lat ?? participant.approxLat ?? draftWish?.approxLat ?? selectedCountry.lat;
       const originLng = liveCoords?.lng ?? participant.approxLng ?? draftWish?.approxLng ?? selectedCountry.lng;
-      const destCoords = blurCoordinates(recipientCountry.lat, recipientCountry.lng);
       const cleanSenderLabel =
         allowDualSenderName && dualSenderName.trim()
           ? dualSenderName.trim().slice(0, 32)
           : participant.nameOnGlobeConsent && participant.publicDotName
             ? participant.publicDotName
             : undefined;
-      const link = await createDualStarLink({
-        senderUid: user.uid,
-        ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
-        senderCity: participant.approxCity || draftWish?.city || wishCity || selectedCountry.city,
-        senderCountryCode: participant.countryCode || selectedCountry.code,
-        senderLat: originLat,
-        senderLng: originLng,
-        recipientLabel: recipientLabel.trim(),
-        recipientCity: recipientCity.trim() || recipientCountry.city,
-        recipientCountryCode: recipientCountry.code,
-        recipientLat: destCoords.approxLat,
-        recipientLng: destCoords.approxLng,
-        note: dualNote.trim(),
-        transactionId: participant.transactionId,
-        provider: participant.paymentProvider,
-      });
-      setCreatedDualLink(link);
-      onDualLinkCreated(link);
-      setDualFocusSpot(
-        computeSphericalMidpoint(
-          link.senderLat,
-          link.senderLng,
-          link.recipientLat,
-          link.recipientLng,
-        ),
-      );
-      setRecipientLabel('');
-      setDualNote('');
+      for (const recipient of dualRecipients) {
+        const recipientCountry =
+          countryCatalog.find((country) => country.code === recipient.recipientCountryCode) ||
+          selectedCountry;
+        const destCoords = blurCoordinates(recipientCountry.lat, recipientCountry.lng);
+        const link = await createDualStarLink({
+          senderUid: user.uid,
+          ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
+          senderCity: participant.approxCity || draftWish?.city || wishCity || selectedCountry.city,
+          senderCountryCode: participant.countryCode || selectedCountry.code,
+          senderLat: originLat,
+          senderLng: originLng,
+          recipientLabel: recipient.recipientLabel.trim(),
+          recipientCity: recipient.recipientCity.trim() || recipientCountry.city,
+          recipientCountryCode: recipientCountry.code,
+          recipientLat: destCoords.approxLat,
+          recipientLng: destCoords.approxLng,
+          note: recipient.note.trim(),
+          transactionId: participant.transactionId,
+          provider: participant.paymentProvider,
+        });
+        createdCount += 1;
+        onDualLinkCreated(link);
+        setDualFocusSpot(
+          computeSphericalMidpoint(
+            link.senderLat,
+            link.senderLng,
+            link.recipientLat,
+            link.recipientLng,
+          ),
+        );
+      }
+      resetDualRecipients();
     } catch (err) {
-      setDualError(err instanceof Error ? err.message : 'Could not connect recipient on Earth.');
+      if (createdCount > 0) {
+        setDualRecipients((current) => current.slice(createdCount));
+        setDualError(
+          `${createdCount} personal link${createdCount === 1 ? '' : 's'} created. ${
+            err instanceof Error ? err.message : 'Could not connect the remaining recipients.'
+          }`,
+        );
+      } else {
+        setDualError(err instanceof Error ? err.message : 'Could not connect recipients on Earth.');
+      }
     } finally {
       setDualBusy(false);
     }
@@ -1138,23 +1198,28 @@ export default function OneWishView({
         ...(l.senderLabel ? { senderLabel: l.senderLabel } : {}),
         label: l.recipientLabel,
         recipientLocked: !l.recipientSubscriptionPaid,
-        recipientShowName: Boolean(l.recipientSubscriptionPaid && l.recipientNameConsent !== false),
+        recipientShowName: Boolean(l.recipientSubscriptionPaid && l.recipientNameConsent === true),
       }),
     );
-    if ((isPaidParticipant || wantDualStar) && recipientCountry) {
+    if (isPaidParticipant || wantDualStar) {
       const senderLabelPreview =
         allowDualSenderName && dualSenderName.trim()
           ? dualSenderName.trim().slice(0, 32)
           : undefined;
-      arcs.push({
-        fromLat: activeLat,
-        fromLng: activeLng,
-        toLat: recipientCountry.lat,
-        toLng: recipientCountry.lng,
-        ...(senderLabelPreview ? { senderLabel: senderLabelPreview } : {}),
-        label: recipientLabel || recipientCountry.city,
-        recipientLocked: true,
-        recipientShowName: false,
+      dualRecipients.forEach((recipient) => {
+        const recipientCountry =
+          countryCatalog.find((country) => country.code === recipient.recipientCountryCode) ||
+          selectedCountry;
+        arcs.push({
+          fromLat: activeLat,
+          fromLng: activeLng,
+          toLat: recipientCountry.lat,
+          toLng: recipientCountry.lng,
+          ...(senderLabelPreview ? { senderLabel: senderLabelPreview } : {}),
+          label: recipient.recipientLabel || recipientCountry.city,
+          recipientLocked: true,
+          recipientShowName: false,
+        });
       });
     }
     return arcs;
@@ -1164,24 +1229,24 @@ export default function OneWishView({
     wantDualStar,
     activeLat,
     activeLng,
-    recipientCountry,
-    recipientLabel,
+    dualRecipients,
+    countryCatalog,
+    selectedCountry,
     allowDualSenderName,
     dualSenderName,
   ]);
 
-  const dualShareUrl = createdDualLink
-    ? `${window.location.origin}/?dual=${encodeURIComponent(createdDualLink.id)}`
-    : '';
-
-  const handleCopyDualLink = async () => {
-    if (!dualShareUrl) return;
+  const handleCopyDualLink = async (linkId: string) => {
+    const link = sentDualLinks.find((item) => item.id === linkId);
+    if (!link) return;
     try {
-      await navigator.clipboard.writeText(dualShareUrl);
-      setDualCopied(true);
-      setTimeout(() => setDualCopied(false), 2400);
-    } catch {
-      // Ignore
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/?dual=${encodeURIComponent(link.id)}`,
+      );
+      setCopiedDualLinkId(link.id);
+      setTimeout(() => setCopiedDualLinkId(null), 2400);
+    } catch (error) {
+      setDualError(error instanceof Error ? error.message : 'Could not copy the personal link.');
     }
   };
 
@@ -1899,20 +1964,7 @@ export default function OneWishView({
           onRecordShare={onRecordShare}
           invitesJoined={trueJoinedCount}
           dualArc={
-            createdDualLink
-              ? {
-                  fromLat: createdDualLink.senderLat,
-                  fromLng: createdDualLink.senderLng,
-                  toLat: createdDualLink.recipientLat,
-                  toLng: createdDualLink.recipientLng,
-                  ...(createdDualLink.senderLabel ? { senderLabel: createdDualLink.senderLabel } : {}),
-                  label: createdDualLink.recipientLabel,
-                  recipientLocked: !createdDualLink.recipientSubscriptionPaid,
-                  recipientShowName: Boolean(
-                    createdDualLink.recipientSubscriptionPaid && createdDualLink.recipientNameConsent !== false,
-                  ),
-                }
-              : unlockedDualLinks[0]
+            unlockedDualLinks[0]
                 ? {
                     fromLat: unlockedDualLinks[0].senderLat,
                     fromLng: unlockedDualLinks[0].senderLng,
@@ -1923,7 +1975,7 @@ export default function OneWishView({
                     recipientLocked: !unlockedDualLinks[0].recipientSubscriptionPaid,
                     recipientShowName: Boolean(
                       unlockedDualLinks[0].recipientSubscriptionPaid &&
-                        unlockedDualLinks[0].recipientNameConsent !== false,
+                        unlockedDualLinks[0].recipientNameConsent === true,
                     ),
                   }
                 : incomingDualUnlocked && viralSpot?.dualLink
@@ -1939,13 +1991,13 @@ export default function OneWishView({
                       recipientLocked: !viralSpot.dualLink.recipientSubscriptionPaid,
                       recipientShowName: Boolean(
                         viralSpot.dualLink.recipientSubscriptionPaid &&
-                          viralSpot.dualLink.recipientNameConsent !== false,
+                          viralSpot.dualLink.recipientNameConsent === true,
                       ),
                     }
                   : null
           }
           dualLinks={unlockedDualLinks}
-          hasDualStarSubscription={isPaidParticipant || unlockedDualLinks.length > 0 || Boolean(createdDualLink)}
+          hasDualStarSubscription={isPaidParticipant || unlockedDualLinks.length > 0}
           onOpenDualStar={() => {
             document.getElementById('dual-star-section')?.scrollIntoView({ behavior: 'smooth' });
           }}
@@ -2259,102 +2311,162 @@ export default function OneWishView({
                 t={t}
               />
 
-              {createdDualLink && (
-                <div className="p-4 rounded-2xl bg-emerald-950/55 border border-emerald-400/45 space-y-2.5">
-                  <p className="text-sm font-bold text-emerald-200 flex items-center gap-1.5">
-                    {!createdDualLink.recipientSubscriptionPaid && (
-                      <Lock className="w-3.5 h-3.5 text-amber-300" />
-                    )}
-                    <span>
-                      {createdDualLink.recipientSubscriptionPaid
-                        ? createdDualLink.recipientLabel
-                        : t.waitingForPartnerSub}{' '}
-                      ({createdDualLink.senderCity} → {createdDualLink.recipientCity})
-                    </span>
-                  </p>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={dualShareUrl}
-                      className="flex-1 h-10 px-3 rounded-xl bg-slate-950 border border-white/15 font-mono-num text-xs text-slate-200"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCopyDualLink}
-                      className="min-h-10 px-4 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      {dualCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{dualCopied ? t.linkCopied : t.copyPersonalGiftLink}</span>
-                    </button>
-                  </div>
+              {sentDualLinks.length > 0 && (
+                <div className="space-y-2.5">
+                  {sentDualLinks.map((link) => {
+                    const personalUrl = `${window.location.origin}/?dual=${encodeURIComponent(link.id)}`;
+                    return (
+                      <div
+                        key={link.id}
+                        className="p-4 rounded-2xl bg-emerald-950/55 border border-emerald-400/45 space-y-2.5"
+                      >
+                        <p className="text-sm font-bold text-emerald-200 flex items-center gap-1.5">
+                          {!link.recipientSubscriptionPaid && (
+                            <Lock className="w-3.5 h-3.5 text-amber-300" />
+                          )}
+                          <span>
+                            {link.recipientLabel} ({link.senderCity} → {link.recipientCity}) ·{' '}
+                            {link.recipientSubscriptionPaid
+                              ? t.bothDevicesActiveBadge
+                              : t.waitingForPartnerSub}
+                          </span>
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={personalUrl}
+                            className="flex-1 h-10 px-3 rounded-xl bg-slate-950 border border-white/15 font-mono-num text-xs text-slate-200"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyDualLink(link.id)}
+                            className="min-h-10 px-4 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            {copiedDualLinkId === link.id
+                              ? <Check className="w-3.5 h-3.5" />
+                              : <Copy className="w-3.5 h-3.5" />}
+                            <span>
+                              {copiedDualLinkId === link.id ? t.linkCopied : t.copyPersonalGiftLink}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    {t.recipientNameLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={recipientLabel}
-                    onChange={(e) => setRecipientLabel(e.target.value)}
-                    maxLength={60}
-                    placeholder={t.recipientNamePlaceholder}
-                    className="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
-                  />
-                </div>
+              {dualRecipients.map((recipient, index) => (
+                <div
+                  key={index}
+                  className="p-3 rounded-2xl bg-slate-950/45 border border-white/10 space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-amber-200">
+                      {t.recipientNameLabel} {index + 1}
+                    </p>
+                    {dualRecipients.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={dualBusy}
+                        onClick={() =>
+                          setDualRecipients((current) =>
+                            current.filter((_, currentIndex) => currentIndex !== index),
+                          )
+                        }
+                        aria-label={`Remove ${t.recipientNameLabel.toLowerCase()} ${index + 1}`}
+                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        {t.recipientNameLabel}
+                      </label>
+                      <input
+                        type="text"
+                        disabled={dualBusy}
+                        value={recipient.recipientLabel}
+                        onChange={(e) =>
+                          updateDualRecipient(index, { recipientLabel: e.target.value })
+                        }
+                        maxLength={60}
+                        placeholder={t.recipientNamePlaceholder}
+                        className="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    {t.recipientCountryLabel}
-                  </label>
-                  <select
-                    value={recipientCountryCode}
-                    onChange={(e) => {
-                      setRecipientCountryCode(e.target.value);
-                      const found = countryCatalog.find((c) => c.code === e.target.value);
-                      if (found) setRecipientCity(found.city);
-                    }}
-                    className="w-full h-11 px-3 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
-                  >
-                    {countryCatalog.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        {t.recipientCountryLabel}
+                      </label>
+                      <select
+                        disabled={dualBusy}
+                        value={recipient.recipientCountryCode}
+                        onChange={(e) => {
+                          const found = countryCatalog.find((c) => c.code === e.target.value);
+                          updateDualRecipient(index, {
+                            recipientCountryCode: e.target.value,
+                            ...(found ? { recipientCity: found.city } : {}),
+                          });
+                        }}
+                        className="w-full h-11 px-3 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
+                      >
+                        {countryCatalog.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    {t.recipientCityLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={recipientCity}
-                    onChange={(e) => setRecipientCity(e.target.value)}
-                    maxLength={80}
-                    placeholder={t.recipientCityLabel}
-                    className="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
-                  />
-                </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        {t.recipientCityLabel}
+                      </label>
+                      <input
+                        type="text"
+                        disabled={dualBusy}
+                        value={recipient.recipientCity}
+                        onChange={(e) =>
+                          updateDualRecipient(index, { recipientCity: e.target.value })
+                        }
+                        maxLength={80}
+                        placeholder={t.recipientCityLabel}
+                        className="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                    {t.dedicationNoteLabel}
-                  </label>
-                  <input
-                    type="text"
-                    value={dualNote}
-                    onChange={(e) => setDualNote(e.target.value)}
-                    maxLength={240}
-                    placeholder={t.dedicationNotePlaceholder}
-                    className="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
-                  />
+                    <div>
+                      <label className="block text-xs font-medium text-slate-300 mb-1.5">
+                        {t.dedicationNoteLabel}
+                      </label>
+                      <input
+                        type="text"
+                        disabled={dualBusy}
+                        value={recipient.note}
+                        onChange={(e) => updateDualRecipient(index, { note: e.target.value })}
+                        maxLength={240}
+                        placeholder={t.dedicationNotePlaceholder}
+                        className="w-full h-11 px-3.5 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                  </div>
                 </div>
-              </div>
+              ))}
+
+              <button
+                type="button"
+                disabled={dualBusy}
+                onClick={addDualRecipient}
+                className="min-h-10 px-3 py-2 rounded-xl bg-amber-400/15 border border-amber-400/35 text-xs font-semibold text-amber-200 cursor-pointer disabled:opacity-60"
+              >
+                {t.addAnotherPersonLine}
+              </button>
 
               <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-white/10 space-y-2.5">
                 <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
