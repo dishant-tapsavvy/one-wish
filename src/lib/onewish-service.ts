@@ -11,6 +11,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
@@ -32,6 +33,7 @@ import {
   type Participant,
   type PaymentGatewayStatus,
   type PaymentRecord,
+  type PublicConnection,
   type ReferralRecord,
   type UserNotification,
   type UserProfile,
@@ -39,12 +41,14 @@ import {
   type WishCategory,
 } from '../types/onewish.ts';
 
+export const PAYMENTS_TEMPORARILY_DISABLED = import.meta.env.VITE_PAYMENTS_ENABLED !== 'true';
+
 export const DEFAULT_GLOBAL_SETTINGS: GlobalSettings = {
   maxWishChars: 280,
   allowWishEditBeforeEvent: true,
   locationSharingEnabled: true,
-  stripeEnabled: true,
-  razorpayEnabled: true,
+  stripeEnabled: false,
+  razorpayEnabled: false,
   eventTimestampUtc: EVENT_TARGET_UTC,
   eventHeadline: 'Every heart has a wish. What is yours?',
   eventSubtext:
@@ -67,6 +71,48 @@ export function blurCoordinates(lat: number, lng: number): { approxLat: number; 
     approxLat: Math.max(-85, Math.min(85, Number((lat + latJitter).toFixed(2)))),
     approxLng: Math.max(-180, Math.min(180, Number((lng + lngJitter).toFixed(2)))),
   };
+}
+
+export async function reverseGeocodeCity(
+  lat: number,
+  lng: number,
+  fallbackCity: string,
+): Promise<string> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const coarseLat = Number(lat.toFixed(2));
+    const coarseLng = Number(lng.toFixed(2));
+    const url = new URL('https://nominatim.openstreetmap.org/reverse');
+    url.search = new URLSearchParams({
+      format: 'jsonv2',
+      lat: String(coarseLat),
+      lon: String(coarseLng),
+      zoom: '10',
+      addressdetails: '1',
+    }).toString();
+    const response = await fetch(url.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`City lookup failed (${response.status}).`);
+    const data = (await response.json()) as {
+      address?: Record<string, string | undefined>;
+    };
+    const address = data.address;
+    const city =
+      address?.city ||
+      address?.town ||
+      address?.village ||
+      address?.municipality ||
+      address?.county;
+    return city?.trim().slice(0, 80) || fallbackCity;
+  } catch (error) {
+    console.warn('Could not resolve current city:', error);
+    return fallbackCity;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 export function parseCountryCatalog(settings?: GlobalSettings | null): CountryConfig[] {
@@ -372,6 +418,21 @@ export async function fetchPublicEarthMarkers(): Promise<EarthMarker[]> {
   }
 }
 
+export async function fetchPublicConnections(): Promise<PublicConnection[]> {
+  try {
+    const q = query(
+      collection(db, 'public_connections'),
+      where('active', '==', true),
+      limit(300),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as PublicConnection);
+  } catch (error) {
+    console.warn('Could not load public connections:', error);
+    return [];
+  }
+}
+
 export async function fetchCountryCounters(): Promise<CountryCounter[]> {
   try {
     const q = query(collection(db, 'country_counters'), limit(250));
@@ -601,6 +662,7 @@ export async function registerVerifiedParticipant(params: {
   locationSharingEnabled: boolean;
   nameOnGlobeConsent?: boolean;
   publicDotName?: string;
+  city?: string;
   rawLat?: number;
   rawLng?: number;
 }): Promise<Participant> {
@@ -705,11 +767,14 @@ export async function registerVerifiedParticipant(params: {
         locationSharingEnabled: params.locationSharingEnabled,
         nameOnGlobeConsent: Boolean(cleanPublicName),
         ...(cleanPublicName ? { publicDotName: cleanPublicName } : {}),
+        ...(params.city?.trim()
+          ? { approxCity: params.city.trim().slice(0, 80) }
+          : {}),
         ...(blurred
           ? {
               approxLat: blurred.approxLat,
               approxLng: blurred.approxLng,
-              approxCity: params.country.city,
+              approxCity: params.city?.trim().slice(0, 80) || params.country.city,
             }
           : {}),
         suspended: false,
@@ -757,7 +822,9 @@ export async function registerVerifiedParticipant(params: {
         countriesCount: currentStats.countriesCount + (isNewCountry ? 1 : 0),
         updatedAt: now,
       });
-      tx.set(paymentRef, paymentRecord);
+      if (params.provider !== 'admin_grant') {
+        tx.set(paymentRef, paymentRecord);
+      }
       if (!refLookupSnap.exists()) {
         tx.set(refLookupRef, {
           code: lookupCodeId,
@@ -775,7 +842,7 @@ export async function registerVerifiedParticipant(params: {
             referredUid: params.uid,
             referredParticipantCode: participantCode,
             countryCode: params.country.code,
-            paymentStatus: 'paid',
+            paymentStatus: params.provider === 'admin_grant' ? 'pending' : 'paid',
             conversionStatus: 'converted',
             createdAt: now,
             updatedAt: now,
@@ -799,7 +866,7 @@ export async function registerVerifiedParticipant(params: {
             referredUid: params.uid,
             referredParticipantCode: participantCode,
             countryCode: params.country.code,
-            paymentStatus: 'paid',
+            paymentStatus: params.provider === 'admin_grant' ? 'pending' : 'paid',
             conversionStatus: 'converted',
             createdAt: now,
             updatedAt: now,
@@ -825,7 +892,7 @@ export async function registerVerifiedParticipant(params: {
       const notif: UserNotification = {
         id: notifId,
         uid: params.uid,
-        type: 'payment_confirmed',
+        type: params.provider === 'admin_grant' ? 'system' : 'payment_confirmed',
         title: 'Participation Confirmed',
         message: `Welcome to WISH TOGETHER! Your permanent participant code is ${participantCode}.`,
         read: false,
@@ -1166,6 +1233,20 @@ export async function updateLocationSharing(params: {
   }
 }
 
+export async function updateParticipantCity(uid: string, city: string): Promise<void> {
+  const cleanCity = city.trim().slice(0, 80);
+  if (!cleanCity) return;
+  const path = `participants/${uid}`;
+  try {
+    await updateDoc(doc(db, 'participants', uid), {
+      approxCity: cleanCity,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function updateDotNameConsent(params: {
   uid: string;
   participant: Participant;
@@ -1503,6 +1584,7 @@ export async function createDualStarLink(params: {
   recipientLat: number;
   recipientLng: number;
   note?: string;
+  publicNames?: boolean;
   transactionId: string;
   provider: 'stripe' | 'razorpay' | 'admin_grant';
 }): Promise<DualStarLink> {
@@ -1510,10 +1592,15 @@ export async function createDualStarLink(params: {
   const id = doc(collection(db, 'dual_stars')).id;
   const path = `dual_stars/${id}`;
   const cleanNote = params.note?.trim().slice(0, 240);
-  const cleanSenderLabel = params.senderLabel?.trim().slice(0, 60);
+  const publicNames = Boolean(params.publicNames && params.senderLabel?.trim());
+  const cleanSenderLabel = publicNames ? params.senderLabel?.trim().slice(0, 60) : undefined;
+  const linkRef = doc(db, 'dual_stars', id);
+  const publicConnectionId = doc(collection(db, 'public_connections')).id;
 
   const link: DualStarLink = {
     id,
+    publicConnectionId,
+    publicNames,
     senderUid: params.senderUid,
     ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
     senderCity: params.senderCity.trim().slice(0, 80) || 'Origin City',
@@ -1535,7 +1622,25 @@ export async function createDualStarLink(params: {
   };
 
   try {
-    await setDoc(doc(db, 'dual_stars', id), link);
+    const batch = writeBatch(db);
+    batch.set(linkRef, link);
+    batch.set(doc(db, 'public_connections', publicConnectionId), {
+      id: publicConnectionId,
+      fromLat: link.senderLat,
+      fromLng: link.senderLng,
+      toLat: link.recipientLat,
+      toLng: link.recipientLng,
+      ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
+      active: true,
+      createdAt: now,
+      updatedAt: now,
+    } satisfies PublicConnection);
+    batch.set(doc(db, 'public_connection_refs', publicConnectionId), {
+      id: publicConnectionId,
+      linkId: id,
+      senderUid: params.senderUid,
+    });
+    await batch.commit();
     return link;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1569,7 +1674,11 @@ export async function claimDualStarLink(
   const path = `dual_stars/${linkId}`;
   try {
     const docRef = doc(db, 'dual_stars', linkId);
-    await updateDoc(docRef, {
+    const snap = await getDoc(docRef);
+    if (!snap.exists()) throw new Error('This connection is no longer available.');
+    const link = snap.data() as DualStarLink;
+    const updatedLink: DualStarLink = {
+      ...link,
       claimedByUid: uid,
       status: 'claimed',
       recipientSubscriptionPaid: true,
@@ -1587,11 +1696,38 @@ export async function claimDualStarLink(
         ? { recipientLabel: recipientLive.recipientLabel.trim().slice(0, 60) }
         : {}),
       ...(typeof recipientLive.recipientNameConsent === 'boolean'
-        ? { recipientNameConsent: recipientLive.recipientNameConsent }
+        ? {
+            recipientNameConsent: Boolean(
+              recipientLive.recipientNameConsent && recipientLive.recipientLabel?.trim(),
+            ),
+          }
         : {}),
-    });
-    const updatedSnap = await getDoc(docRef);
-    return updatedSnap.data() as DualStarLink;
+    };
+    const publicLink: PublicConnection = {
+      id: updatedLink.publicConnectionId || '',
+      fromLat: updatedLink.senderLat,
+      fromLng: updatedLink.senderLng,
+      toLat: updatedLink.recipientLat,
+      toLng: updatedLink.recipientLng,
+      ...(updatedLink.publicNames && updatedLink.senderLabel
+        ? { senderLabel: updatedLink.senderLabel }
+        : {}),
+      ...(updatedLink.publicNames &&
+      updatedLink.recipientNameConsent &&
+      updatedLink.recipientLabel
+        ? { recipientLabel: updatedLink.recipientLabel }
+        : {}),
+      active: true,
+      createdAt: updatedLink.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    const batch = writeBatch(db);
+    batch.set(docRef, updatedLink);
+    if (updatedLink.publicConnectionId) {
+      batch.set(doc(db, 'public_connections', updatedLink.publicConnectionId), publicLink);
+    }
+    await batch.commit();
+    return updatedLink;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

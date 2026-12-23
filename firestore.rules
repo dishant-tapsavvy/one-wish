@@ -113,7 +113,7 @@ service cloud.firestore {
         data.approxLat is number && data.approxLat >= -90 && data.approxLat <= 90 &&
         data.approxLng is number && data.approxLng >= -180 && data.approxLng <= 180 &&
         data.hasWish is bool &&
-        data.active is bool &&
+        data.active == true &&
         (!('publicName' in data) || (data.publicName is string && data.publicName.size() <= 32)) &&
         isValidIsoDate(data.updatedAt);
     }
@@ -266,10 +266,12 @@ service cloud.firestore {
           'id', 'senderUid', 'senderLabel', 'senderCity', 'senderCountryCode', 'senderLat', 'senderLng',
           'recipientLabel', 'recipientNameConsent', 'recipientCity', 'recipientCountryCode', 'recipientLat', 'recipientLng',
           'note', 'transactionId', 'provider', 'claimedByUid',
+          'publicNames', 'publicConnectionId',
           'recipientSubscriptionPaid', 'recipientTransactionId', 'recipientProvider',
           'status', 'createdAt'
         ]) &&
         isValidId(data.id) &&
+        (!('publicConnectionId' in data) || isValidId(data.publicConnectionId)) &&
         isValidId(data.senderUid) &&
         (!('senderLabel' in data) || (data.senderLabel is string && data.senderLabel.size() <= 60)) &&
         data.senderCity is string && data.senderCity.size() >= 1 && data.senderCity.size() <= 80 &&
@@ -289,8 +291,29 @@ service cloud.firestore {
         (!('recipientSubscriptionPaid' in data) || data.recipientSubscriptionPaid is bool) &&
         (!('recipientTransactionId' in data) || (data.recipientTransactionId is string && data.recipientTransactionId.size() >= 4 && data.recipientTransactionId.size() <= 128)) &&
         (!('recipientProvider' in data) || data.recipientProvider in ['stripe', 'razorpay', 'admin_grant']) &&
+        (!('publicNames' in data) || data.publicNames is bool) &&
         data.status in ['active', 'claimed'] &&
         isValidIsoDate(data.createdAt);
+    }
+
+    function isValidPublicConnection(data) {
+      return data.keys().hasAll([
+          'id', 'fromLat', 'fromLng', 'toLat', 'toLng', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fromLat', 'fromLng', 'toLat', 'toLng', 'senderLabel',
+          'recipientLabel', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.fromLat is number && data.fromLat >= -90 && data.fromLat <= 90 &&
+        data.fromLng is number && data.fromLng >= -180 && data.fromLng <= 180 &&
+        data.toLat is number && data.toLat >= -90 && data.toLat <= 90 &&
+        data.toLng is number && data.toLng >= -180 && data.toLng <= 180 &&
+        (!('senderLabel' in data) || (data.senderLabel is string && data.senderLabel.size() <= 60)) &&
+        (!('recipientLabel' in data) || (data.recipientLabel is string && data.recipientLabel.size() <= 60)) &&
+        data.active is bool &&
+        isValidIsoDate(data.createdAt) &&
+        isValidIsoDate(data.updatedAt);
     }
 
     match /admins/{uid} {
@@ -570,7 +593,8 @@ service cloud.firestore {
     }
 
     match /dual_stars/{linkId} {
-      allow get: if isValidId(linkId);
+      allow get: if isValidId(linkId) && isSignedIn() &&
+        (existing().senderUid == request.auth.uid || existing().claimedByUid == request.auth.uid || existing().status == 'active' || isAdmin());
       allow list: if isSignedIn() && (existing().senderUid == request.auth.uid || existing().claimedByUid == request.auth.uid || isAdmin());
       allow create: if isValidId(linkId) && isSignedIn() && (incoming().senderUid == request.auth.uid || isAdmin()) &&
         isValidDualStar(incoming()) &&
@@ -604,6 +628,45 @@ service cloud.firestore {
             ])
           )
         );
+    }
+
+    match /public_connection_refs/{connectionId} {
+      allow create: if isValidId(connectionId) && isSignedIn() &&
+        incoming().keys().hasAll(['id', 'linkId', 'senderUid']) &&
+        incoming().keys().hasOnly(['id', 'linkId', 'senderUid']) &&
+        incoming().id == connectionId &&
+        isValidId(incoming().linkId) &&
+        incoming().senderUid == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/dual_stars/$(incoming().linkId)) &&
+        getAfter(/databases/$(database)/documents/dual_stars/$(incoming().linkId)).data.senderUid == request.auth.uid &&
+        getAfter(/databases/$(database)/documents/dual_stars/$(incoming().linkId)).data.publicConnectionId == connectionId;
+    }
+
+    match /public_connections/{connectionId} {
+      allow get, list: if existing().active == true;
+      allow create: if isValidId(connectionId) && isSignedIn() &&
+        isValidPublicConnection(incoming()) &&
+        incoming().id == connectionId &&
+        existsAfter(/databases/$(database)/documents/public_connection_refs/$(connectionId)) &&
+        getAfter(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.senderUid == request.auth.uid &&
+        existsAfter(/databases/$(database)/documents/dual_stars/$(getAfter(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)) &&
+        getAfter(/databases/$(database)/documents/dual_stars/$(getAfter(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.senderUid == request.auth.uid &&
+        (!('senderLabel' in incoming()) ||
+          getAfter(/databases/$(database)/documents/dual_stars/$(getAfter(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.publicNames == true) &&
+        (!('recipientLabel' in incoming()) ||
+          (getAfter(/databases/$(database)/documents/dual_stars/$(getAfter(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.publicNames == true &&
+            getAfter(/databases/$(database)/documents/dual_stars/$(getAfter(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.recipientNameConsent == true));
+      allow update: if isValidId(connectionId) && isSignedIn() &&
+        isValidPublicConnection(incoming()) &&
+        incoming().id == existing().id &&
+        exists(/databases/$(database)/documents/public_connection_refs/$(connectionId)) &&
+        existsAfter(/databases/$(database)/documents/dual_stars/$(get(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)) &&
+        getAfter(/databases/$(database)/documents/dual_stars/$(get(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.claimedByUid == request.auth.uid &&
+        (!('senderLabel' in incoming()) ||
+          getAfter(/databases/$(database)/documents/dual_stars/$(get(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.publicNames == true) &&
+        (!('recipientLabel' in incoming()) ||
+          (getAfter(/databases/$(database)/documents/dual_stars/$(get(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.publicNames == true &&
+            getAfter(/databases/$(database)/documents/dual_stars/$(get(/databases/$(database)/documents/public_connection_refs/$(connectionId)).data.linkId)).data.recipientNameConsent == true));
     }
   }
 }

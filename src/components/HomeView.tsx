@@ -5,6 +5,7 @@ import EarthGlobe from './EarthGlobe.tsx';
 import AnimatedCounter from './AnimatedCounter.tsx';
 import {
   DEFAULT_GLOBAL_SETTINGS,
+  PAYMENTS_TEMPORARILY_DISABLED,
   updateDotNameConsent,
   wishCodeToLookupId,
 } from '../lib/onewish-service.ts';
@@ -434,7 +435,9 @@ export default function HomeView({
 
               {viralSpot.dualLink && !incomingDualUnlocked && (
                 <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
-                  {t.incomingDualGateDesc.replace('{price}', formatCountryPrice(selectedCountry))}
+                  {PAYMENTS_TEMPORARILY_DISABLED
+                    ? 'Sign in to connect this line for free.'
+                    : t.incomingDualGateDesc.replace('{price}', formatCountryPrice(selectedCountry))}
                 </p>
               )}
 
@@ -451,7 +454,9 @@ export default function HomeView({
                   {viralSpot.dualLink
                     ? incomingDualUnlocked
                       ? t.addMatchingWish
-                      : t.activateDualStarBtn
+                      : PAYMENTS_TEMPORARILY_DISABLED
+                        ? 'Sign in to connect for free'
+                        : t.activateDualStarBtn
                     : t.lightUpCityNow}
                 </button>
                 {viralSpot.wishNumber && !viralSpot.dualLink && (

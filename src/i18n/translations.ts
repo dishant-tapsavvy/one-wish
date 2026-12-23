@@ -134,6 +134,7 @@ export interface TranslationBundle {
   dedicationNoteLabel: string;
   dedicationNotePlaceholder: string;
   permissionDualSenderName: string;
+  connectionPrivacyHint: string;
   dualSenderNamePlaceholder: string;
   giftDualStarUpi: string;
   giftDualStarCard: string;
@@ -417,7 +418,8 @@ const EN: TranslationBundle = {
   dedicationNoteLabel: 'Personal Dedication Note (Optional)',
   dedicationNotePlaceholder: 'For our brightest 2027 together…',
   permissionDualSenderName:
-    'Permission: Show my name near my dot on the connected Dual Star line so they recognize whose dot it is',
+    'Public: show my name beside my dot. Private: the world sees only the connection line.',
+  connectionPrivacyHint: 'Change this anytime by choosing whether your name is shown.',
   dualSenderNamePlaceholder: 'Your name beside your starting dot',
   giftDualStarUpi: 'Gift Dual Star via UPI',
   giftDualStarCard: 'Gift Dual Star by Card',
@@ -713,6 +715,7 @@ const HI: TranslationBundle = {
   dedicationNoteLabel: 'व्यक्तिगत संदेश (वैकल्पिक)',
   dedicationNotePlaceholder: 'हमारे सबसे उज्ज्वल 2027 के लिए…',
   permissionDualSenderName: 'अनुमति: जुड़ी हुई डुअल स्टार रेखा पर मेरे डॉट के पास मेरा नाम दिखाएँ',
+  connectionPrivacyHint: 'इसे कभी भी बदलें कि आपका नाम दिखे या नहीं।',
   dualSenderNamePlaceholder: 'आपके डॉट के पास आपका नाम',
   giftDualStarUpi: 'UPI से डुअल स्टार भेजें',
   giftDualStarCard: 'कार्ड से डुअल स्टार भेजें',
@@ -1002,6 +1005,7 @@ const MR: TranslationBundle = {
   dedicationNoteLabel: 'वैयक्तिक संदेश (पर्यायी)',
   dedicationNotePlaceholder: 'आपल्या उज्ज्वल 2027 साठी…',
   permissionDualSenderName: 'परवानगी: जोडलेल्या ड्युअल स्टार रेषेवर माझ्या बिंदूजवळ माझे नाव दाखवा',
+  connectionPrivacyHint: 'तुमचे नाव दाखवायचे की नाही हे तुम्ही कधीही बदलू शकता.',
   dualSenderNamePlaceholder: 'तुमच्या बिंदूजवळ तुमचे नाव',
   giftDualStarUpi: 'UPI ने ड्युअल स्टार पाठवा',
   giftDualStarCard: 'कार्डने ड्युअल स्टार पाठवा',
@@ -1290,6 +1294,7 @@ const ES: TranslationBundle = {
   dedicationNoteLabel: 'Dedicatoria personal (Opcional)',
   dedicationNotePlaceholder: 'Por nuestro brillante 2027 juntos…',
   permissionDualSenderName: 'Permiso: Mostrar mi nombre junto a mi punto en la línea Dual Star',
+  connectionPrivacyHint: 'Puedes cambiar en cualquier momento si se muestra tu nombre.',
   dualSenderNamePlaceholder: 'Tu nombre junto al punto inicial',
   giftDualStarUpi: 'Regalar Dual Star vía UPI',
   giftDualStarCard: 'Regalar Dual Star con Tarjeta',
@@ -1578,6 +1583,7 @@ const PT: TranslationBundle = {
   dedicationNoteLabel: 'Dedicatória pessoal (Opcional)',
   dedicationNotePlaceholder: 'Para o nosso 2027 mais brilhante…',
   permissionDualSenderName: 'Permissão: Mostrar meu nome perto do meu ponto na linha Dual Star',
+  connectionPrivacyHint: 'Você pode mudar a qualquer momento se seu nome será exibido.',
   dualSenderNamePlaceholder: 'Seu nome no ponto inicial',
   giftDualStarUpi: 'Enviar Dual Star via UPI',
   giftDualStarCard: 'Enviar Dual Star com Cartão',
@@ -1866,6 +1872,7 @@ const AR: TranslationBundle = {
   dedicationNoteLabel: 'رسالة إهداء (اختياري)',
   dedicationNotePlaceholder: 'لعام ٢٠٢٧ مشرق معاً…',
   permissionDualSenderName: 'إذن: أظهر اسمي عند نقطتي على خط النجمة الثنائية',
+  connectionPrivacyHint: 'يمكنك تغيير ما إذا كان اسمك سيظهر في أي وقت.',
   dualSenderNamePlaceholder: 'اسمك عند نقطة البداية',
   giftDualStarUpi: 'إهداء عبر UPI',
   giftDualStarCard: 'إهداء بالبطاقة',
@@ -2154,6 +2161,7 @@ const FR: TranslationBundle = {
   dedicationNoteLabel: 'Message personnel (Optionnel)',
   dedicationNotePlaceholder: 'Pour notre merveilleux 2027 ensemble…',
   permissionDualSenderName: 'Permission : Afficher mon nom près de mon point Dual Star',
+  connectionPrivacyHint: 'Vous pouvez modifier à tout moment l’affichage de votre nom.',
   dualSenderNamePlaceholder: 'Votre nom près du point de départ',
   giftDualStarUpi: 'Offrir via UPI',
   giftDualStarCard: 'Offrir par Carte',
@@ -2440,6 +2448,7 @@ const ZH: TranslationBundle = {
   dedicationNoteLabel: '祝福留言（选填）',
   dedicationNotePlaceholder: '献给我们最明亮的 2027…',
   permissionDualSenderName: '授权：在双星连线的起点光点旁显示我的名字',
+  connectionPrivacyHint: '你可以随时更改是否显示你的名字。',
   dualSenderNamePlaceholder: '起点光点旁显示的名字',
   giftDualStarUpi: '通过 UPI 赠送双星',
   giftDualStarCard: '银行卡赠送双星',
@@ -2728,6 +2737,7 @@ const DE: TranslationBundle = {
   dedicationNoteLabel: 'Persönliche Widmung (Optional)',
   dedicationNotePlaceholder: 'Auf unser strahlendes 2027…',
   permissionDualSenderName: 'Erlaubnis: Meinen Namen beim Startpunkt anzeigen',
+  connectionPrivacyHint: 'Du kannst jederzeit ändern, ob dein Name angezeigt wird.',
   dualSenderNamePlaceholder: 'Dein Name am Startpunkt',
   giftDualStarUpi: 'Per UPI verschenken',
   giftDualStarCard: 'Per Karte verschenken',
@@ -3014,6 +3024,7 @@ const JA: TranslationBundle = {
   dedicationNoteLabel: 'メッセージ（任意）',
   dedicationNotePlaceholder: '最高の2027年のために…',
   permissionDualSenderName: '許可：デュアルスター線の出発点に私の名前を表示する',
+  connectionPrivacyHint: '名前を表示するかどうかはいつでも変更できます。',
   dualSenderNamePlaceholder: 'あなたの点の横の名前',
   giftDualStarUpi: 'UPI で贈る',
   giftDualStarCard: 'カードで贈る',
@@ -3302,6 +3313,7 @@ const ID: TranslationBundle = {
   dedicationNoteLabel: 'Catatan Pribadi (Opsional)',
   dedicationNotePlaceholder: 'Untuk 2027 kita yang paling cerah…',
   permissionDualSenderName: 'Izin: Tampilkan namaku di titik awal garis Dual Star',
+  connectionPrivacyHint: 'Kamu dapat mengubah kapan saja apakah namamu ditampilkan.',
   dualSenderNamePlaceholder: 'Namamu di titik awal',
   giftDualStarUpi: 'Kirim via UPI',
   giftDualStarCard: 'Kirim dengan Kartu',

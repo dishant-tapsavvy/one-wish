@@ -48,6 +48,7 @@ interface MyWishViewProps {
   markers: EarthMarker[];
   dualLinks: DualStarLink[];
   liveCurrentCoords: { lat: number; lng: number } | null;
+  liveCurrentCity: string;
   locatingLiveDot: boolean;
   onCaptureLiveDot: () => void;
   invitesJoined: number;
@@ -79,6 +80,7 @@ export default function MyWishView({
   markers,
   dualLinks,
   liveCurrentCoords,
+  liveCurrentCity,
   locatingLiveDot,
   onCaptureLiveDot,
   invitesJoined,
@@ -194,12 +196,22 @@ export default function MyWishView({
         uid: user.uid,
         participant,
         enabled: nextEnabled,
-        countryCoords: { lat: countryCfg.lat, lng: countryCfg.lng, city: countryCfg.city },
+        countryCoords: {
+          lat: liveCurrentCoords?.lat ?? countryCfg.lat,
+          lng: liveCurrentCoords?.lng ?? countryCfg.lng,
+          city: liveCurrentCity || participant.approxCity || countryCfg.city,
+        },
         hasWish: Boolean(myWish),
       });
       onParticipantUpdated({
         ...participant,
         locationSharingEnabled: nextEnabled,
+        ...(nextEnabled
+          ? {
+              approxCity:
+                liveCurrentCity || participant.approxCity || countryCfg.city,
+            }
+          : {}),
         updatedAt: new Date().toISOString(),
       });
     } finally {
@@ -489,7 +501,11 @@ export default function MyWishView({
             <p className="text-xs text-slate-400">{t.countryAndPayment}</p>
             <p className="mt-1 text-sm font-semibold text-white">
               {participant
-                ? `${participant.countryName} · ${participant.paymentStatus}`
+                ? `${participant.countryName} · ${
+                    participant.paymentProvider === 'admin_grant'
+                      ? 'Free access'
+                      : participant.paymentStatus
+                  }`
                 : `${cardCountryName} · ${t.sharedWithPeople.replace('{count}', String(myWish?.shareCount ?? shareCount))}`}
             </p>
           </div>

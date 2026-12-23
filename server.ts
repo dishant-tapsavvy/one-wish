@@ -25,6 +25,7 @@ const adminAuth = getAuth(adminApp);
 
 const PAYMENT_SIGNING_KEY =
   process.env.PAYMENT_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
+const PAYMENTS_ENABLED = process.env.PAYMENTS_ENABLED === 'true';
 
 // Idempotency guard against duplicate payment verification within server lifecycle
 const processedTransactions = new Set<string>();
@@ -94,6 +95,13 @@ async function createApp(): Promise<ReturnType<typeof express>> {
   const app = express();
   app.set('trust proxy', true);
   app.use(express.json({ limit: '64kb' }));
+  app.use('/api/payments', (req, res, next) => {
+    if (!PAYMENTS_ENABLED && req.method !== 'GET') {
+      res.status(503).json({ error: 'Payments are temporarily disabled.' });
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -131,9 +139,11 @@ async function createApp(): Promise<ReturnType<typeof express>> {
   });
 
   app.get('/api/payments/config-status', (_req, res) => {
-    const stripeConfigured = Boolean(process.env.STRIPE_SECRET_KEY?.trim());
+    const stripeConfigured = PAYMENTS_ENABLED && Boolean(process.env.STRIPE_SECRET_KEY?.trim());
     const razorpayConfigured = Boolean(
-      process.env.RAZORPAY_KEY_ID?.trim() && process.env.RAZORPAY_KEY_SECRET?.trim(),
+      PAYMENTS_ENABLED &&
+        process.env.RAZORPAY_KEY_ID?.trim() &&
+        process.env.RAZORPAY_KEY_SECRET?.trim(),
     );
     const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
     res.json({

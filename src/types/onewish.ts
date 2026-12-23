@@ -349,6 +349,8 @@ export interface DraftWish {
 
 export interface DualStarLink {
   id: string;
+  publicConnectionId?: string;
+  publicNames?: boolean;
   senderUid: string;
   senderLabel?: string;
   senderCity: string;
@@ -370,6 +372,19 @@ export interface DualStarLink {
   recipientProvider?: 'stripe' | 'razorpay' | 'admin_grant';
   status: 'active' | 'claimed';
   createdAt: string;
+}
+
+export interface PublicConnection {
+  id: string;
+  fromLat: number;
+  fromLng: number;
+  toLat: number;
+  toLng: number;
+  senderLabel?: string;
+  recipientLabel?: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface DualArc {

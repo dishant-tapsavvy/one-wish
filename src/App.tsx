@@ -18,10 +18,14 @@ import {
   fetchMyWish,
   fetchPaymentGatewayStatus,
   fetchPublicEarthMarkers,
+  fetchPublicConnections,
   parseCountryCatalog,
   recordFreeWishReferral,
   recordWishShareCount,
+  registerVerifiedParticipant,
+  reverseGeocodeCity,
   submitOrUpdateWish,
+  updateParticipantCity,
   updateUserPreferredLanguage,
 } from './lib/onewish-service.ts';
 import { getTranslations } from './i18n/translations.ts';
@@ -38,6 +42,7 @@ import {
   type NavTab,
   type Participant,
   type PaymentGatewayStatus,
+  type PublicConnection,
   type SupportedLang,
   type UserProfile,
   type ViralSpotContext,
@@ -112,6 +117,13 @@ function MainApp() {
     }
     return 'home';
   });
+  const [liveCurrentCity, setLiveCurrentCity] = useState<string>(() => {
+    try {
+      return localStorage.getItem('onewish_live_current_city') || '';
+    } catch {
+      return '';
+    }
+  });
 
   const [language, setLanguage] = useState<SupportedLang>(() => detectInitialLanguage());
 
@@ -128,6 +140,7 @@ function MainApp() {
     updatedAt: new Date().toISOString(),
   });
   const [markers, setMarkers] = useState<EarthMarker[]>([]);
+  const [publicConnections, setPublicConnections] = useState<PublicConnection[]>([]);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [participant, setParticipant] = useState<Participant | null>(null);
   const [myWish, setMyWish] = useState<Wish | null>(null);
@@ -213,6 +226,15 @@ function MainApp() {
               } catch {
                 // Ignore
               }
+              void reverseGeocodeCity(next.lat, next.lng, '').then((city) => {
+                if (!city) return;
+                setLiveCurrentCity(city);
+                try {
+                  localStorage.setItem('onewish_live_current_city', city);
+                } catch {
+                  // Ignore
+                }
+              });
             },
             () => {},
             { enableHighAccuracy: true, timeout: 6000, maximumAge: 60000 },
@@ -237,6 +259,7 @@ function MainApp() {
     const dualId = params.get('dual');
     if (!dualId) return;
 
+    if (!user) return;
     void fetchDualStarLink(dualId).then((link) => {
       if (!link) return;
       setViralSpot({
@@ -263,7 +286,7 @@ function MainApp() {
         },
       });
     });
-  }, []);
+  }, [user]);
 
   // Authoritative server UTC time sync + 1s ticker
   useEffect(() => {
@@ -297,15 +320,17 @@ function MainApp() {
 
   // Initial public data load
   const refreshPublicData = useCallback(async () => {
-    const [loadedSettings, loadedStats, loadedMarkers, gw] = await Promise.all([
+    const [loadedSettings, loadedStats, loadedMarkers, loadedConnections, gw] = await Promise.all([
       fetchGlobalSettings(),
       fetchGlobalStats(),
       fetchPublicEarthMarkers(),
+      fetchPublicConnections(),
       fetchPaymentGatewayStatus(),
     ]);
     setSettings(loadedSettings);
     setStats(loadedStats);
     setMarkers(loadedMarkers);
+    setPublicConnections(loadedConnections);
     setGatewayStatus(gw);
 
     const catalog = parseCountryCatalog(loadedSettings);
@@ -316,6 +341,19 @@ function MainApp() {
   useEffect(() => {
     void refreshPublicData();
   }, [refreshPublicData]);
+
+  useEffect(() => {
+    if (!user || !participant || !liveCurrentCity || participant.approxCity === liveCurrentCity) {
+      return;
+    }
+    void updateParticipantCity(user.uid, liveCurrentCity)
+      .then(() => {
+        setParticipant((current) =>
+          current ? { ...current, approxCity: liveCurrentCity } : current,
+        );
+      })
+      .catch((error) => console.warn('Could not save current city:', error));
+  }, [liveCurrentCity, participant, user]);
 
   // Firebase Auth listener
   useEffect(() => {
@@ -342,13 +380,26 @@ function MainApp() {
         );
         setUserProfile(profile);
 
-        const [adminFlag, p, w, links, refs] = await Promise.all([
+        const [adminFlag, storedParticipant, w, links, refs] = await Promise.all([
           checkIsAdmin(nextUser.uid),
           fetchMyParticipant(nextUser.uid),
           fetchMyWish(nextUser.uid),
           fetchMyDualStarLinks(nextUser.uid),
           fetchMyReferrals(nextUser.uid).catch(() => []),
         ]);
+        const p =
+          storedParticipant ||
+          (await registerVerifiedParticipant({
+            uid: nextUser.uid,
+            country: selectedCountry,
+            provider: 'admin_grant',
+            transactionId: `free_${nextUser.uid.slice(0, 24)}`,
+            locationSharingEnabled: false,
+            ...(liveCurrentCity ? { city: liveCurrentCity } : {}),
+            ...(liveCurrentCoords
+              ? { rawLat: liveCurrentCoords.lat, rawLng: liveCurrentCoords.lng }
+              : {}),
+          }));
         setIsAdmin(adminFlag);
         setParticipant(p);
         setDualLinks(links);
@@ -422,7 +473,14 @@ function MainApp() {
       }
     });
     return unsub;
-  }, [language, selectedCountry, settings.locationSharingEnabled, refreshPublicData]);
+  }, [
+    language,
+    selectedCountry,
+    settings.locationSharingEnabled,
+    liveCurrentCity,
+    liveCurrentCoords,
+    refreshPublicData,
+  ]);
 
   const handleSignIn = async () => {
     setAuthNotice(null);
@@ -497,42 +555,49 @@ function MainApp() {
 
   const handleDualLinkCreated = (link: DualStarLink) => {
     setDualLinks((prev) => [link, ...prev.filter((x) => x.id !== link.id)]);
+    void fetchPublicConnections().then(setPublicConnections);
   };
 
   const handleCaptureCurrentLocation = useCallback(
-    (onDone?: (coords: { lat: number; lng: number; usedGps: boolean }) => void) => {
+    (onDone?: (coords: { lat: number; lng: number; usedGps: boolean; city: string }) => void) => {
       if (locatingLiveDot) return;
       setLocatingLiveDot(true);
 
-      const finish = (lat: number, lng: number, usedGps: boolean) => {
+      const finish = async (lat: number, lng: number, usedGps: boolean) => {
         const next = { lat, lng };
+        const city = usedGps
+          ? await reverseGeocodeCity(lat, lng, selectedCountry.city)
+          : selectedCountry.city;
         if (usedGps) {
           setLiveCurrentCoords(next);
+          setLiveCurrentCity(city);
           try {
             localStorage.setItem('onewish_live_current_coords', JSON.stringify(next));
+            localStorage.setItem('onewish_live_current_city', city);
           } catch {
             // Ignore
           }
         }
         setLocatingLiveDot(false);
-        if (onDone) onDone({ lat, lng, usedGps });
+        if (onDone) onDone({ lat, lng, usedGps, city });
       };
 
       if (typeof navigator !== 'undefined' && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
-          (pos) => finish(pos.coords.latitude, pos.coords.longitude, true),
-          () => finish(selectedCountry.lat, selectedCountry.lng, false),
+          (pos) => void finish(pos.coords.latitude, pos.coords.longitude, true),
+          () => void finish(selectedCountry.lat, selectedCountry.lng, false),
           { enableHighAccuracy: true, timeout: 7000, maximumAge: 60000 },
         );
       } else {
-        finish(selectedCountry.lat, selectedCountry.lng, false);
+        void finish(selectedCountry.lat, selectedCountry.lng, false);
       }
     },
-    [locatingLiveDot, selectedCountry.lat, selectedCountry.lng],
+    [locatingLiveDot, selectedCountry.city, selectedCountry.lat, selectedCountry.lng],
   );
 
   const handleDualLinkClaimed = useCallback((updatedLink: DualStarLink) => {
     setDualLinks((prev) => [updatedLink, ...prev.filter((x) => x.id !== updatedLink.id)]);
+    void fetchPublicConnections().then(setPublicConnections);
     setViralSpot((prev) =>
       prev?.dualLink && prev.dualLink.id === updatedLink.id
         ? {
@@ -556,10 +621,21 @@ function MainApp() {
     const unlockedLinks = dualLinks.filter(
       (l) =>
         Boolean(user) &&
+        !publicConnections.some((connection) => connection.id === l.publicConnectionId) &&
         (l.senderUid === user?.uid ||
           (l.claimedByUid === user?.uid && Boolean(l.recipientSubscriptionPaid))),
     );
-    const arcs: DualArc[] = unlockedLinks.map((l) => {
+    const arcs: DualArc[] = publicConnections.map((connection) => ({
+      fromLat: connection.fromLat,
+      fromLng: connection.fromLng,
+      toLat: connection.toLat,
+      toLng: connection.toLng,
+      ...(connection.senderLabel ? { senderLabel: connection.senderLabel } : {}),
+      ...(connection.recipientLabel ? { label: connection.recipientLabel } : {}),
+      recipientShowName: Boolean(connection.recipientLabel),
+      recipientLocked: false,
+    }));
+    arcs.push(...unlockedLinks.map((l) => {
       const recipientPaid = Boolean(l.recipientSubscriptionPaid);
       return {
         fromLat: l.senderLat,
@@ -571,7 +647,7 @@ function MainApp() {
         recipientShowName: Boolean(recipientPaid && l.recipientNameConsent === true),
         recipientLocked: !recipientPaid,
       };
-    });
+    }));
 
     const viralUnlocked = Boolean(
       viralSpot?.dualLink &&
@@ -597,7 +673,7 @@ function MainApp() {
       });
     }
     return arcs;
-  }, [dualLinks, viralSpot, user]);
+  }, [dualLinks, publicConnections, viralSpot, user]);
 
   const goldenAuraActive = invitesJoined >= 2;
   const activeWishCode =
@@ -695,6 +771,7 @@ function MainApp() {
                 liveCurrentCoords={liveCurrentCoords}
                 locatingLiveDot={locatingLiveDot}
                 onCaptureLiveDot={handleCaptureCurrentLocation}
+                liveCurrentCity={liveCurrentCity}
                 invitesJoined={trueJoinedCount}
                 freeReferralCode={resolvedReferralCode}
                 sharedOnce={sharedOnce}
@@ -743,6 +820,7 @@ function MainApp() {
                 markers={markers}
                 dualLinks={dualLinks}
                 liveCurrentCoords={liveCurrentCoords}
+                liveCurrentCity={liveCurrentCity}
                 locatingLiveDot={locatingLiveDot}
                 onCaptureLiveDot={handleCaptureCurrentLocation}
                 invitesJoined={trueJoinedCount}

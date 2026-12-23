@@ -103,7 +103,9 @@ export default function AdminDashboard({
   }, [loadData]);
 
   const overviewStats = useMemo(() => {
-    const paidParticipants = participants.filter((p) => p.paymentStatus === 'paid').length;
+    const paidParticipants = participants.filter(
+      (p) => p.paymentStatus === 'paid' && p.paymentProvider !== 'admin_grant',
+    ).length;
     const publicWishes = wishes.filter((w) => w.isPublic).length;
     const privateWishes = wishes.filter((w) => !w.isPublic).length;
     const paidPayments = payments.filter((p) => p.status === 'paid').length;
@@ -429,7 +431,9 @@ export default function AdminDashboard({
                     </td>
                     <td className="py-2.5 pr-3">{p.countryName}</td>
                     <td className="py-2.5 pr-3 capitalize">
-                      {p.paymentStatus} ({p.amountPaid} {p.currency})
+                      {p.paymentProvider === 'admin_grant'
+                        ? 'Free access'
+                        : `${p.paymentStatus} (${p.amountPaid} ${p.currency})`}
                     </td>
                     <td className="py-2.5 pr-3 font-mono-num">{p.referralCode}</td>
                     <td className="py-2.5 pr-3">

@@ -20,6 +20,7 @@ import type { User } from 'firebase/auth';
 import { authFetch } from '../lib/firebase.ts';
 import { computeSphericalMidpoint } from '../lib/world-geography.ts';
 import {
+  PAYMENTS_TEMPORARILY_DISABLED,
   blurCoordinates,
   claimDualStarLink,
   createDualStarLink,
@@ -58,6 +59,7 @@ import EarthGlobe from './EarthGlobe.tsx';
 import ShareCard916 from './ShareCard916.tsx';
 
 interface PendingDualStarDraft {
+  publicNames: boolean;
   senderLabel?: string;
   senderCity: string;
   senderCountryCode: string;
@@ -118,9 +120,10 @@ interface OneWishViewProps {
   viralSpot: ViralSpotContext | null;
   onDualLinkClaimed: (link: DualStarLink) => void;
   liveCurrentCoords: { lat: number; lng: number } | null;
+  liveCurrentCity: string;
   locatingLiveDot: boolean;
   onCaptureLiveDot: (
-    onDone?: (coords: { lat: number; lng: number; usedGps: boolean }) => void,
+    onDone?: (coords: { lat: number; lng: number; usedGps: boolean; city: string }) => void,
   ) => void;
   invitesJoined: number;
   freeReferralCode?: string;
@@ -163,6 +166,7 @@ export default function OneWishView({
   viralSpot,
   onDualLinkClaimed,
   liveCurrentCoords,
+  liveCurrentCity,
   locatingLiveDot,
   onCaptureLiveDot,
   invitesJoined,
@@ -211,7 +215,7 @@ export default function OneWishView({
   );
   const [wishLang, setWishLang] = useState<string>(myWish?.language || draftWish?.language || language);
   const [wishCity, setWishCity] = useState<string>(
-    participant?.approxCity || draftWish?.city || selectedCountry.city,
+    participant?.approxCity || draftWish?.city || liveCurrentCity || selectedCountry.city,
   );
   const [isPublic, setIsPublic] = useState<boolean>(
     myWish ? myWish.isPublic : draftWish ? draftWish.isPublic : true,
@@ -276,6 +280,10 @@ export default function OneWishView({
     if (draftWish) {
       return { lat: draftWish.approxLat, lng: draftWish.approxLng };
     }
+    if (liveCurrentCoords) {
+      const blurred = blurCoordinates(liveCurrentCoords.lat, liveCurrentCoords.lng);
+      return { lat: blurred.approxLat, lng: blurred.approxLng };
+    }
     return null;
   });
   const [locatingGps, setLocatingGps] = useState(false);
@@ -287,9 +295,21 @@ export default function OneWishView({
 
   useEffect(() => {
     if (!draftWish && !participant?.approxCity) {
-      setWishCity(selectedCountry.city);
+      setWishCity(liveCurrentCity || selectedCountry.city);
     }
-  }, [selectedCountry.city, draftWish, participant?.approxCity]);
+  }, [selectedCountry.city, draftWish, participant?.approxCity, liveCurrentCity]);
+
+  useEffect(() => {
+    if (
+      liveCurrentCoords &&
+      participant?.approxLat === undefined &&
+      participant?.approxLng === undefined &&
+      !draftWish
+    ) {
+      const blurred = blurCoordinates(liveCurrentCoords.lat, liveCurrentCoords.lng);
+      setLiveCoords({ lat: blurred.approxLat, lng: blurred.approxLng });
+    }
+  }, [liveCurrentCoords, participant?.approxLat, participant?.approxLng, draftWish]);
 
   useEffect(() => {
     if (myWish) {
@@ -362,7 +382,7 @@ export default function OneWishView({
 
   const finalizeUnifiedActivation = async (args: {
     activeUser: User;
-    provider: 'stripe' | 'razorpay';
+    provider: 'stripe' | 'razorpay' | 'admin_grant';
     transactionId: string;
     pending: PendingUnifiedCheckout;
   }) => {
@@ -385,7 +405,11 @@ export default function OneWishView({
         rawLng: pending.rawLng,
       });
       onParticipantUpdated(verifiedParticipant);
-      setPaymentSuccessInfo(`Payment verified! Your participant ID is ${verifiedParticipant.participantCode}.`);
+      setPaymentSuccessInfo(
+        provider === 'admin_grant'
+          ? `You’re connected! Your participant ID is ${verifiedParticipant.participantCode}.`
+          : `Payment verified! Your participant ID is ${verifiedParticipant.participantCode}.`,
+      );
 
       if (draftWish && !myWish) {
         const savedWish = await submitOrUpdateWish({
@@ -439,6 +463,7 @@ export default function OneWishView({
     for (const draft of dualDrafts) {
       const link = await createDualStarLink({
         senderUid: activeUser.uid,
+        publicNames: draft.publicNames,
         ...(draft.senderLabel ? { senderLabel: draft.senderLabel } : {}),
         senderCity: draft.senderCity,
         senderCountryCode: draft.senderCountryCode,
@@ -574,10 +599,11 @@ export default function OneWishView({
     setLocatingGps(true);
     setGpsStatus(null);
 
-    onCaptureLiveDot(({ lat, lng, usedGps }) => {
+    onCaptureLiveDot(({ lat, lng, usedGps, city }) => {
       const blurred = blurCoordinates(lat, lng);
       const next = { lat: blurred.approxLat, lng: blurred.approxLng };
       setLiveCoords(next);
+      setWishCity(city);
       if (draftWish) {
         onSaveDraftWish({
           ...draftWish,
@@ -588,7 +614,7 @@ export default function OneWishView({
       setGpsStatus(
         usedGps
           ? `${t.realDotLockedText}: ${lat.toFixed(2)}, ${lng.toFixed(2)}`
-          : `${selectedCountry.city}: ${next.lat.toFixed(2)}, ${next.lng.toFixed(2)}`,
+          : `${city}: ${next.lat.toFixed(2)}, ${next.lng.toFixed(2)}`,
       );
       setLocatingGps(false);
       if (onDone) onDone(next);
@@ -800,8 +826,9 @@ export default function OneWishView({
           selectedCountry;
         const destCoords = blurCoordinates(recipientCountry.lat, recipientCountry.lng);
         return {
+          publicNames: Boolean(allowDualSenderName && cleanSenderLabel),
           ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
-          senderCity: participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city,
+          senderCity: liveCurrentCity || participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city,
           senderCountryCode: participant?.countryCode || selectedCountry.code,
           senderLat: originLat,
           senderLng: originLng,
@@ -821,7 +848,7 @@ export default function OneWishView({
         linkId: viralSpot.dualLink.id,
         recipientLat: originLat,
         recipientLng: originLng,
-        recipientCity: wishCity.trim() || selectedCountry.city,
+        recipientCity: liveCurrentCity || wishCity.trim() || selectedCountry.city,
         recipientCountryCode: selectedCountry.code,
         recipientNameConsent: wantIncomingName || wantPlanName,
         ...(resolvedDotName ? { recipientLabel: resolvedDotName } : {}),
@@ -1052,8 +1079,9 @@ export default function OneWishView({
         const destCoords = blurCoordinates(recipientCountry.lat, recipientCountry.lng);
         const link = await createDualStarLink({
           senderUid: user.uid,
+          publicNames: Boolean(allowDualSenderName && cleanSenderLabel),
           ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
-          senderCity: participant.approxCity || draftWish?.city || wishCity || selectedCountry.city,
+          senderCity: liveCurrentCity || participant.approxCity || draftWish?.city || wishCity || selectedCountry.city,
           senderCountryCode: participant.countryCode || selectedCountry.code,
           senderLat: originLat,
           senderLng: originLng,
@@ -1137,6 +1165,39 @@ export default function OneWishView({
     }
   };
 
+  const handleConnectWithoutPayment = async (mode: 'plan' | 'incoming_claim' = 'plan') => {
+    if (!user) {
+      onSignIn();
+      return;
+    }
+    const pending = buildPendingUnifiedPayload(mode);
+    if (!pending) return;
+
+    setPaymentError(null);
+    setDualError(null);
+    if (mode === 'incoming_claim') setConnectingIncomingDual(true);
+    else {
+      setPaymentBusy(true);
+      setDualBusy(true);
+    }
+    try {
+      await finalizeUnifiedActivation({
+        activeUser: user,
+        provider: 'admin_grant',
+        transactionId: `free_${user.uid.slice(0, 24)}_${Date.now()}`,
+        pending,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not create the connection.';
+      if (mode === 'incoming_claim') setDualError(message);
+      else setPaymentError(message);
+    } finally {
+      setPaymentBusy(false);
+      setDualBusy(false);
+      setConnectingIncomingDual(false);
+    }
+  };
+
   const activeWishText = myWish?.text || draftWish?.text || '';
   const activeNewYearWish = myWish?.newYearWishText || draftWish?.newYearWishText;
   const resolvedWishCode =
@@ -1175,7 +1236,7 @@ export default function OneWishView({
           Boolean(viralSpot.dualLink.recipientSubscriptionPaid))),
   );
 
-  const activeCity = participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city;
+  const activeCity = liveCurrentCity || participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city;
   const activeCountryName = participant?.countryName || draftWish?.countryName || selectedCountry.name;
   const activeCountryCode = participant?.countryCode || draftWish?.countryCode || selectedCountry.code;
   const activeLat = liveCoords?.lat ?? participant?.approxLat ?? draftWish?.approxLat ?? selectedCountry.lat;
@@ -1292,7 +1353,9 @@ export default function OneWishView({
             {viralSpot.dualLink && !incomingDualUnlocked ? (
               <div className="space-y-3">
                 <p className="text-xs text-slate-300 leading-relaxed">
-                  {isPaidParticipant
+                  {PAYMENTS_TEMPORARILY_DISABLED
+                    ? 'Sign in to connect this line for free.'
+                    : isPaidParticipant
                     ? t.activeGlobalPlanBadge
                     : t.incomingDualGateDesc.replace('{price}', formatCountryPrice(selectedCountry))}
                 </p>
@@ -1340,7 +1403,7 @@ export default function OneWishView({
                   />
                 )}
 
-                {!isPaidParticipant && (
+                {!isPaidParticipant && !PAYMENTS_TEMPORARILY_DISABLED && (
                   <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10 space-y-2.5">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
@@ -1411,7 +1474,23 @@ export default function OneWishView({
                   </p>
                 )}
 
-                {isPaidParticipant ? (
+                {PAYMENTS_TEMPORARILY_DISABLED ? (
+                  <button
+                    type="button"
+                    disabled={connectingIncomingDual}
+                    onClick={() => handleConnectWithoutPayment('incoming_claim')}
+                    className="gold-cta-btn min-h-10 px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <HeartHandshake className="w-3.5 h-3.5" />
+                    <span>
+                      {connectingIncomingDual
+                        ? t.activatingDualStar
+                        : user
+                          ? 'Connect for free'
+                          : t.signInWithGoogle}
+                    </span>
+                  </button>
+                ) : isPaidParticipant ? (
                   <button
                     type="button"
                     disabled={connectingIncomingDual}
@@ -2066,7 +2145,11 @@ export default function OneWishView({
               <p className="text-xs text-slate-400 mt-0.5">{t.officialSealDesc}</p>
             </div>
           </div>
-          {isPaidParticipant ? (
+          {PAYMENTS_TEMPORARILY_DISABLED ? (
+            <span className="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-xs font-semibold text-emerald-300">
+              Free access
+            </span>
+          ) : isPaidParticipant ? (
             <span className="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-xs font-semibold text-emerald-300">
               {t.activeGlobalPlanBadge}
             </span>
@@ -2137,8 +2220,8 @@ export default function OneWishView({
           </div>
         ) : null}
 
-        {/* Seal Checkout Options (Country, Referral Code, Consents & Dot Name) for unpaid users */}
-        {!isPaidParticipant && (
+        {/* Payment-related details remain available only when payments are re-enabled. */}
+        {!isPaidParticipant && !PAYMENTS_TEMPORARILY_DISABLED && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -2251,7 +2334,7 @@ export default function OneWishView({
 
         {/* Included Dual Star Cross-Globe Link Builder */}
         <div className="pt-3 border-t border-white/10 space-y-4">
-          {!isPaidParticipant && (
+          {!isPaidParticipant && !PAYMENTS_TEMPORARILY_DISABLED && (
             <label className="flex items-start gap-2.5 text-xs sm:text-sm font-medium text-amber-200 cursor-pointer">
               <input
                 type="checkbox"
@@ -2284,7 +2367,11 @@ export default function OneWishView({
 
               <div className="p-3 rounded-xl bg-amber-950/35 border border-amber-400/30 flex items-center gap-2 text-xs text-amber-200">
                 <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-                <span>{t.recipientLockedNotice}</span>
+                <span>
+                  {PAYMENTS_TEMPORARILY_DISABLED
+                    ? 'The connection completes when the recipient signs in for free.'
+                    : t.recipientLockedNotice}
+                </span>
               </div>
 
               <EarthGlobe
@@ -2483,6 +2570,7 @@ export default function OneWishView({
                   />
                   <span>{t.permissionDualSenderName}</span>
                 </label>
+                <p className="text-[11px] text-slate-400">{t.connectionPrivacyHint}</p>
                 {allowDualSenderName && (
                   <input
                     type="text"
@@ -2525,7 +2613,29 @@ export default function OneWishView({
             className="gold-cta-btn w-full min-h-12 py-3.5 px-5 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
           >
             <HeartHandshake className="w-4 h-4" />
-            <span>{dualBusy ? t.creatingDualStar : t.connectWithActivePlanBtn}</span>
+            <span>
+              {dualBusy
+                ? t.creatingDualStar
+                : PAYMENTS_TEMPORARILY_DISABLED
+                  ? 'Connect on Earth · Free'
+                  : t.connectWithActivePlanBtn}
+            </span>
+          </button>
+        ) : PAYMENTS_TEMPORARILY_DISABLED ? (
+          <button
+            type="button"
+            disabled={paymentBusy || dualBusy || Boolean(participant?.suspended)}
+            onClick={() => handleConnectWithoutPayment('plan')}
+            className="gold-cta-btn w-full min-h-12 py-3.5 px-5 rounded-xl font-display font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <HeartHandshake className="w-4 h-4" />
+            <span>
+              {paymentBusy || dualBusy
+                ? t.creatingDualStar
+                : user
+                  ? 'Connect on Earth · Free'
+                  : t.signInWithGoogle}
+            </span>
           </button>
         ) : anyGatewayReady ? (
           <div className="space-y-3">

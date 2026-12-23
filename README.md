@@ -34,7 +34,10 @@ Variables**, not in source code:
 
 - `STRIPE_SECRET_KEY` for Stripe checkout
 - `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` for Razorpay checkout
+- `PAYMENTS_ENABLED=true` and `VITE_PAYMENTS_ENABLED=true` to enable checkout (payments are disabled by default)
 - `GEMINI_API_KEY` for wish translation
+
+While payments are disabled, users can sign in with Google to get free access and create connections.
 
 After changing Vercel environment variables, redeploy the project for them to take effect.
 
