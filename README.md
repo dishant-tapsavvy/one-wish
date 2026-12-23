@@ -37,3 +37,16 @@ Variables**, not in source code:
 - `GEMINI_API_KEY` for wish translation
 
 After changing Vercel environment variables, redeploy the project for them to take effect.
+
+## Deploy Firestore rules
+
+The app requires the repository's authenticated Firestore rules for wish creation.
+After creating the default Firestore database in Firebase project `one-wish-4f01f`,
+deploy the rules from the repository root:
+
+```sh
+npx firebase-tools deploy --only firestore:rules --project one-wish-4f01f
+```
+
+Sign in to Firebase CLI if prompted. Confirm deployment in **Firebase Console →
+Firestore Database → Rules**. Do not use open test-mode rules in production.
