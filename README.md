@@ -41,9 +41,13 @@ While payments are disabled, users can sign in with Google to get free access an
 
 After changing Vercel environment variables, redeploy the project for them to take effect.
 
+## Wish and invite flow
+
+The simplified experience lets guests save a wish locally, then sign in to sync it and create invite links. Both the sender and recipient choose a display name and either allow browser location access or enter a city. City lookup uses OpenStreetMap Nominatim; the invite stores the city and a blurred map point, not exact GPS coordinates. Accepted connections and their names/locations are visible only to the two participants. It uses `simple_wishes` and `wish_invites` and does not read or migrate legacy collections.
+
 ## Deploy Firestore rules
 
-The app requires the repository's authenticated Firestore rules for wish creation.
+The app requires the repository's authenticated Firestore rules for wish creation and invite acceptance.
 After creating the default Firestore database in Firebase project `one-wish-4f01f`,
 deploy the rules from the repository root:
 

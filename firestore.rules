@@ -630,6 +630,85 @@ service cloud.firestore {
         );
     }
 
+    match /simple_wishes/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isValidId(uid) && isSignedIn() &&
+        request.auth.uid == uid &&
+        incoming().keys().hasAll(['uid', 'text', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'text', 'createdAt', 'updatedAt']) &&
+        incoming().uid == uid &&
+        incoming().text is string && incoming().text.size() >= 3 && incoming().text.size() <= 1000 &&
+        isValidIsoDate(incoming().createdAt) &&
+        isValidIsoDate(incoming().updatedAt);
+      allow update: if isValidId(uid) && isSignedIn() &&
+        request.auth.uid == uid &&
+        incoming().keys().hasAll(['uid', 'text', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'text', 'createdAt', 'updatedAt']) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().text is string && incoming().text.size() >= 3 && incoming().text.size() <= 1000 &&
+        isValidIsoDate(incoming().updatedAt) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+    }
+
+    match /wish_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() &&
+        (existing().senderUid == request.auth.uid ||
+          existing().acceptedByUid == request.auth.uid ||
+          existing().status == 'pending');
+      allow list: if isSignedIn() &&
+        (existing().senderUid == request.auth.uid || existing().acceptedByUid == request.auth.uid);
+      allow create: if isValidId(inviteId) && isSignedIn() &&
+        incoming().keys().hasAll([
+          'id', 'senderUid', 'senderCity', 'senderCountryCode', 'senderLat', 'senderLng',
+          'wishText', 'status', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'senderUid', 'senderName', 'senderCity', 'senderCountryCode',
+          'senderLat', 'senderLng', 'wishText', 'status', 'createdAt'
+        ]) &&
+        incoming().id == inviteId &&
+        isValidId(incoming().senderUid) &&
+        incoming().senderUid == request.auth.uid &&
+        (!('senderName' in incoming()) ||
+          (incoming().senderName is string && incoming().senderName.size() <= 60)) &&
+        incoming().senderCity is string && incoming().senderCity.size() >= 1 && incoming().senderCity.size() <= 80 &&
+        incoming().senderCountryCode is string && incoming().senderCountryCode.matches('^[A-Z]{2}$') &&
+        incoming().senderLat is number && incoming().senderLat >= -90 && incoming().senderLat <= 90 &&
+        incoming().senderLng is number && incoming().senderLng >= -180 && incoming().senderLng <= 180 &&
+        incoming().wishText is string && incoming().wishText.size() >= 3 && incoming().wishText.size() <= 1000 &&
+        incoming().status == 'pending' &&
+        isValidIsoDate(incoming().createdAt);
+      allow update: if isValidId(inviteId) && isSignedIn() &&
+        existing().status == 'pending' &&
+        incoming().id == existing().id &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().wishText == existing().wishText &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().status == 'accepted' &&
+        isValidId(incoming().acceptedByUid) &&
+        incoming().acceptedByUid == request.auth.uid &&
+        request.auth.uid != existing().senderUid &&
+        incoming().keys().hasOnly([
+          'id', 'senderUid', 'senderName', 'senderCity', 'senderCountryCode',
+          'senderLat', 'senderLng', 'wishText', 'status', 'acceptedByUid', 'recipientName',
+          'recipientCity', 'recipientCountryCode', 'recipientLat', 'recipientLng',
+          'createdAt', 'acceptedAt'
+        ]) &&
+        (!('recipientName' in incoming()) ||
+          (incoming().recipientName is string && incoming().recipientName.size() >= 1 && incoming().recipientName.size() <= 60)) &&
+        incoming().recipientCity is string && incoming().recipientCity.size() >= 1 && incoming().recipientCity.size() <= 80 &&
+        incoming().recipientCountryCode is string && incoming().recipientCountryCode.matches('^[A-Z]{2}$') &&
+        incoming().recipientLat is number && incoming().recipientLat >= -90 && incoming().recipientLat <= 90 &&
+        incoming().recipientLng is number && incoming().recipientLng >= -180 && incoming().recipientLng <= 180 &&
+        isValidIsoDate(incoming().acceptedAt) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'acceptedByUid', 'recipientName', 'recipientCity', 'recipientCountryCode',
+          'recipientLat', 'recipientLng', 'acceptedAt'
+        ]);
+    }
+
     match /public_connection_refs/{connectionId} {
       allow create: if isValidId(connectionId) && isSignedIn() &&
         incoming().keys().hasAll(['id', 'linkId', 'senderUid']) &&

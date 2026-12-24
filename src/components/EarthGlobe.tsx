@@ -136,12 +136,12 @@ export default function EarthGlobe({
   const labelNodeRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const globeLabelSpecs = useMemo(() => {
-    const items: { key: string; lat: number; lng: number; text: string; variant: 'gold' | 'teal' | 'locked' }[] = [];
+    const items: { key: string; lat: number; lng: number; text: string; variant: 'gold' | 'teal' | 'small' | 'locked' }[] = [];
     const pushUnique = (
       lat: number,
       lng: number,
       text: string | undefined,
-      variant: 'gold' | 'teal' | 'locked',
+      variant: 'gold' | 'teal' | 'small' | 'locked',
       prefix: string,
     ) => {
       if (variant === 'locked') {
@@ -162,17 +162,16 @@ export default function EarthGlobe({
     if (userMarker?.displayName) {
       pushUnique(userMarker.lat, userMarker.lng, userMarker.displayName, 'gold', 'user');
     }
-    dualArcs.slice(0, 12).forEach((arc) => {
+    dualArcs.forEach((arc) => {
       if (arc.senderLabel) pushUnique(arc.fromLat, arc.fromLng, arc.senderLabel, 'gold', 'arc-s');
       if (arc.recipientLocked) {
         pushUnique(arc.toLat, arc.toLng, 'LOCKED', 'locked', 'arc-lock');
       } else if (arc.recipientShowName && arc.label) {
-        pushUnique(arc.toLat, arc.toLng, arc.label, 'gold', 'arc-r');
+        pushUnique(arc.toLat, arc.toLng, arc.label, 'small', 'arc-r');
       }
     });
     markers.forEach((m) => {
-      if (items.length >= 22) return;
-      if (m.publicName) pushUnique(m.approxLat, m.approxLng, m.publicName, 'teal', `m-${m.uid}`);
+      if (m.publicName) pushUnique(m.approxLat, m.approxLng, m.publicName, 'small', `m-${m.uid}`);
     });
     return items;
   }, [markers, userMarker, dualArcs]);
@@ -1231,10 +1230,10 @@ export default function EarthGlobe({
                     className={
                       spec.variant === 'locked'
                         ? 'absolute top-0 left-0 p-1.5 rounded-full bg-slate-950/92 text-amber-300 border border-amber-400/80 shadow-md items-center justify-center'
-                        : `absolute top-0 left-0 px-2 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap shadow-md border ${
+                        : `absolute top-0 left-0 px-1.5 py-0 rounded-sm ${spec.variant === 'small' ? 'text-[8px]' : 'text-[9px]'} font-medium whitespace-nowrap shadow-sm ${
                             spec.variant === 'gold'
-                              ? 'bg-slate-950/90 text-amber-200 border-amber-400/70'
-                              : 'bg-slate-950/88 text-teal-100 border-teal-400/65'
+                              ? 'bg-slate-950/75 text-amber-100'
+                              : 'bg-slate-950/75 text-teal-100'
                           }`
                     }
                   >

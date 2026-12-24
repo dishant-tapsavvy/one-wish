@@ -387,6 +387,33 @@ export interface PublicConnection {
   updatedAt: string;
 }
 
+export interface WishInvite {
+  id: string;
+  senderUid: string;
+  senderName?: string;
+  senderCity: string;
+  senderCountryCode: string;
+  senderLat: number;
+  senderLng: number;
+  wishText: string;
+  status: 'pending' | 'accepted';
+  acceptedByUid?: string;
+  recipientName?: string;
+  recipientCity?: string;
+  recipientCountryCode?: string;
+  recipientLat?: number;
+  recipientLng?: number;
+  createdAt: string;
+  acceptedAt?: string;
+}
+
+export interface SimpleWish {
+  uid: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DualArc {
   fromLat: number;
   fromLng: number;

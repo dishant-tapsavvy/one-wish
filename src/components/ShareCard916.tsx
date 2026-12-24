@@ -226,7 +226,7 @@ export default function ShareCard916({
   const shareUrl = useMemo(() => {
     const url = new URL(window.location.origin);
     url.searchParams.set('spot', `${lat.toFixed(2)},${lng.toFixed(2)}`);
-    url.searchParams.set('city', city);
+    if (city.trim()) url.searchParams.set('city', city.trim());
     url.searchParams.set('country', countryCode);
     url.searchParams.set('wish_num', String(wishNumber));
     if (myReferralDisplayCode) {
@@ -328,7 +328,11 @@ export default function ShareCard916({
     // City / Real Current Location Dot / Dual Star connection caption near Earth
     ctx.fillStyle = '#fef08a';
     ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
-    const originTitle = dotDisplayName ? `${dotDisplayName} (${city})` : city;
+    const originTitle = dotDisplayName
+      ? city
+        ? `${dotDisplayName} (${city})`
+        : dotDisplayName
+      : city || countryName;
     let captionLine = `★ ${originTitle.toUpperCase()}`;
     if (activeCardTargets.length === 1) {
       const target = activeCardTargets[0];
@@ -340,9 +344,23 @@ export default function ShareCard916({
         captionLine = `★ ${originTitle.toUpperCase()} ↔ ★`;
       }
     } else if (activeCardTargets.length > 1) {
-      captionLine = `★ ${originTitle.toUpperCase()} ↔ ${activeCardTargets.length} ★`;
+      captionLine = `★ ${originTitle.toUpperCase()} ↔ ★`;
     }
     ctx.fillText(captionLine, cx, ey + er + 76);
+    if (activeCardTargets.length > 1) {
+      const visibleNames = activeCardTargets
+        .map((target) => (target.locked ? 'Locked' : target.label?.trim()))
+        .filter((name): name is string => Boolean(name));
+      if (visibleNames.length > 0) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+        const nameLine = visibleNames.map((name) => name.toUpperCase()).join('  •  ');
+        const nameLines = wrapText(ctx, nameLine, w - 180, 2);
+        nameLines.slice(0, 2).forEach((line, idx) => {
+          ctx.fillText(line, cx, ey + er + 102 + idx * 24);
+        });
+      }
+    }
 
     // 5. Unique Code & Country Headline (replaces "Wish #1")
     if (myReferralDisplayCode) {
@@ -443,9 +461,9 @@ export default function ShareCard916({
     ctx.fillStyle = '#94a3b8';
     ctx.font = '500 21px "JetBrains Mono", monospace';
     const refQuery = myReferralDisplayCode
-      ? `&ref=${encodeURIComponent(wishCodeToLookupId(myReferralDisplayCode))}`
+      ? `${city ? '&' : '?'}ref=${encodeURIComponent(wishCodeToLookupId(myReferralDisplayCode))}`
       : '';
-    const displayHost = `${window.location.host}/?city=${encodeURIComponent(city)}${refQuery}`;
+    const displayHost = `${window.location.host}/${city ? `?city=${encodeURIComponent(city)}` : ''}${refQuery}`;
     ctx.fillText(displayHost.slice(0, 52), cx, 1762);
   }, [
     wishText,

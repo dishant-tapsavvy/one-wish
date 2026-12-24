@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   runTransaction,
   setDoc,
@@ -38,6 +39,8 @@ import {
   type UserNotification,
   type UserProfile,
   type Wish,
+  type WishInvite,
+  type SimpleWish,
   type WishCategory,
 } from '../types/onewish.ts';
 
@@ -73,21 +76,42 @@ export function blurCoordinates(lat: number, lng: number): { approxLat: number; 
   };
 }
 
-export async function reverseGeocodeCity(
-  lat: number,
-  lng: number,
-  fallbackCity: string,
-): Promise<string> {
+export interface CityLocation {
+  city: string;
+  countryCode: string;
+  lat: number;
+  lng: number;
+}
+
+type NominatimResult = {
+  lat?: string;
+  lon?: string;
+  name?: string;
+  address?: Record<string, string | undefined>;
+};
+
+function cityNameFromAddress(address?: Record<string, string | undefined>): string | undefined {
+  return address?.city ||
+    address?.town ||
+    address?.village ||
+    address?.municipality ||
+    address?.county;
+}
+
+function getCountryCode(address?: Record<string, string | undefined>): string | undefined {
+  const countryCode = address?.country_code?.toUpperCase();
+  return countryCode && /^[A-Z]{2}$/.test(countryCode) ? countryCode : undefined;
+}
+
+export async function reverseGeocodeLocation(lat: number, lng: number): Promise<CityLocation> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const coarseLat = Number(lat.toFixed(2));
-    const coarseLng = Number(lng.toFixed(2));
     const url = new URL('https://nominatim.openstreetmap.org/reverse');
     url.search = new URLSearchParams({
       format: 'jsonv2',
-      lat: String(coarseLat),
-      lon: String(coarseLng),
+      lat: String(Number(lat.toFixed(2))),
+      lon: String(Number(lng.toFixed(2))),
       zoom: '10',
       addressdetails: '1',
     }).toString();
@@ -96,22 +120,60 @@ export async function reverseGeocodeCity(
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`City lookup failed (${response.status}).`);
-    const data = (await response.json()) as {
-      address?: Record<string, string | undefined>;
-    };
-    const address = data.address;
-    const city =
-      address?.city ||
-      address?.town ||
-      address?.village ||
-      address?.municipality ||
-      address?.county;
-    return city?.trim().slice(0, 80) || fallbackCity;
+    const data = (await response.json()) as NominatimResult;
+    const city = cityNameFromAddress(data.address);
+    const countryCode = getCountryCode(data.address);
+    if (!city || !countryCode) throw new Error('Could not identify a city at this location.');
+    return { city: city.trim().slice(0, 80), countryCode, lat, lng };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function geocodeCity(cityQuery: string): Promise<CityLocation> {
+  const cleanQuery = cityQuery.trim().slice(0, 100);
+  if (cleanQuery.length < 2) throw new Error('Enter a city name.');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 7000);
+  try {
+    const url = new URL('https://nominatim.openstreetmap.org/search');
+    url.search = new URLSearchParams({
+      format: 'jsonv2',
+      q: cleanQuery,
+      limit: '1',
+      addressdetails: '1',
+    }).toString();
+    const response = await fetch(url.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`City lookup failed (${response.status}).`);
+    const results = (await response.json()) as NominatimResult[];
+    const match = results[0];
+    const lat = Number(match?.lat);
+    const lng = Number(match?.lon);
+    const city = cityNameFromAddress(match?.address) || match?.name;
+    const countryCode = getCountryCode(match?.address);
+    if (!match || !city || !countryCode || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      throw new Error('No matching city found. Try adding the country name.');
+    }
+    return { city: city.trim().slice(0, 80), countryCode, lat, lng };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export async function reverseGeocodeCity(
+  lat: number,
+  lng: number,
+  fallbackCity: string,
+): Promise<string> {
+  try {
+    const location = await reverseGeocodeLocation(lat, lng);
+    return location.city || fallbackCity;
   } catch (error) {
     console.warn('Could not resolve current city:', error);
     return fallbackCity;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -774,7 +836,6 @@ export async function registerVerifiedParticipant(params: {
           ? {
               approxLat: blurred.approxLat,
               approxLng: blurred.approxLng,
-              approxCity: params.city?.trim().slice(0, 80) || params.country.city,
             }
           : {}),
         suspended: false,
@@ -1747,4 +1808,170 @@ export async function fetchMyDualStarLinks(uid: string): Promise<DualStarLink[]>
     return [];
   }
 }
+
+export async function createWishInvite(params: {
+    senderUid: string;
+    senderName?: string;
+    senderCity: string;
+    senderCountryCode: string;
+    senderLat: number;
+    senderLng: number;
+    wishText: string;
+  }): Promise<WishInvite> {
+    const inviteRef = doc(collection(db, 'wish_invites'));
+    const now = new Date().toISOString();
+    const senderName = params.senderName?.trim().slice(0, 60);
+    const invite: WishInvite = {
+      id: inviteRef.id,
+      senderUid: params.senderUid,
+      ...(senderName ? { senderName } : {}),
+      senderCity: params.senderCity.trim().slice(0, 80),
+      senderCountryCode: params.senderCountryCode.toUpperCase().slice(0, 2),
+      senderLat: Number(params.senderLat.toFixed(2)),
+      senderLng: Number(params.senderLng.toFixed(2)),
+      wishText: params.wishText.trim().slice(0, 1000),
+      status: 'pending',
+      createdAt: now,
+    };
+
+    try {
+      await setDoc(inviteRef, invite);
+      return invite;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `wish_invites/${inviteRef.id}`);
+    }
+  }
+
+  export async function fetchSimpleWish(uid: string): Promise<SimpleWish | null> {
+    try {
+      const snapshot = await getDoc(doc(db, 'simple_wishes', uid));
+      return snapshot.exists() ? (snapshot.data() as SimpleWish) : null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `simple_wishes/${uid}`);
+  }
+  }
+
+  export async function saveSimpleWish(uid: string, text: string): Promise<SimpleWish> {
+    const cleanText = text.trim().slice(0, 1000);
+    if (cleanText.length < 3) throw new Error('Write at least 3 characters for your wish.');
+    const wishRef = doc(db, 'simple_wishes', uid);
+    const now = new Date().toISOString();
+    try {
+      return await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(wishRef);
+        const wish: SimpleWish = {
+          uid,
+          text: cleanText,
+          createdAt: snapshot.exists() ? (snapshot.data() as SimpleWish).createdAt : now,
+          updatedAt: now,
+        };
+        transaction.set(wishRef, wish);
+        return wish;
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `simple_wishes/${uid}`);
+  }
+  }
+
+export async function fetchWishInvite(inviteId: string): Promise<WishInvite | null> {
+    if (!inviteId || !/^[a-zA-Z0-9_-]{1,128}$/.test(inviteId)) return null;
+    try {
+      const snapshot = await getDoc(doc(db, 'wish_invites', inviteId));
+      return snapshot.exists() ? (snapshot.data() as WishInvite) : null;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `wish_invites/${inviteId}`);
+  }
+  }
+
+export async function acceptWishInvite(params: {
+    inviteId: string;
+    uid: string;
+    recipientName: string;
+    recipientCity: string;
+    recipientCountryCode: string;
+    recipientLat: number;
+    recipientLng: number;
+  }): Promise<WishInvite> {
+    const inviteRef = doc(db, 'wish_invites', params.inviteId);
+    const acceptedAt = new Date().toISOString();
+
+    try {
+      return await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(inviteRef);
+        if (!snapshot.exists()) throw new Error('This invite is no longer available.');
+        const invite = snapshot.data() as WishInvite;
+        if (invite.senderUid === params.uid) throw new Error('You cannot accept your own invite.');
+        if (invite.status !== 'pending') throw new Error('This invite has already been accepted.');
+
+        const acceptedInvite: WishInvite = {
+          ...invite,
+          status: 'accepted',
+          acceptedByUid: params.uid,
+          recipientName: params.recipientName.trim().slice(0, 60),
+          recipientCity: params.recipientCity.trim().slice(0, 80),
+          recipientCountryCode: params.recipientCountryCode.toUpperCase().slice(0, 2),
+          recipientLat: Number(params.recipientLat.toFixed(2)),
+          recipientLng: Number(params.recipientLng.toFixed(2)),
+          acceptedAt,
+        };
+        transaction.update(inviteRef, {
+          status: acceptedInvite.status,
+          acceptedByUid: acceptedInvite.acceptedByUid,
+          recipientName: acceptedInvite.recipientName,
+          recipientCity: acceptedInvite.recipientCity,
+          recipientCountryCode: acceptedInvite.recipientCountryCode,
+          recipientLat: acceptedInvite.recipientLat,
+          recipientLng: acceptedInvite.recipientLng,
+          acceptedAt,
+      });
+        return acceptedInvite;
+      });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        [
+          'This invite is no longer available.',
+          'You cannot accept your own invite.',
+          'This invite has already been accepted.',
+        ].includes(error.message)
+      ) {
+        throw error;
+      }
+      handleFirestoreError(error, OperationType.UPDATE, `wish_invites/${params.inviteId}`);
+  }
+  }
+
+export function subscribeToMyWishInvites(
+    uid: string,
+    onChange: (invites: WishInvite[]) => void,
+    onError: (error: Error) => void,
+  ): () => void {
+    let sentInvites: WishInvite[] = [];
+    let acceptedInvites: WishInvite[] = [];
+    const publish = () => {
+      const invites = new Map<string, WishInvite>();
+      [...sentInvites, ...acceptedInvites].forEach((invite) => invites.set(invite.id, invite));
+      onChange(Array.from(invites.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    };
+    const sentUnsubscribe = onSnapshot(
+      query(collection(db, 'wish_invites'), where('senderUid', '==', uid), limit(50)),
+      (snapshot) => {
+        sentInvites = snapshot.docs.map((item) => item.data() as WishInvite);
+        publish();
+      },
+      onError,
+    );
+    const acceptedUnsubscribe = onSnapshot(
+      query(collection(db, 'wish_invites'), where('acceptedByUid', '==', uid), limit(50)),
+      (snapshot) => {
+        acceptedInvites = snapshot.docs.map((item) => item.data() as WishInvite);
+        publish();
+      },
+      onError,
+    );
+    return () => {
+      sentUnsubscribe();
+      acceptedUnsubscribe();
+    };
+  }
 

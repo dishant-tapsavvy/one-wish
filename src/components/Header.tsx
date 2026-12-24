@@ -13,6 +13,7 @@ interface HeaderProps {
   onSignOut: () => void;
   onOpenSettings: () => void;
   onNavigate: (tab: NavTab) => void;
+  simpleMode?: boolean;
   t: TranslationBundle;
 }
 
@@ -26,6 +27,7 @@ export default function Header({
   onSignOut,
   onOpenSettings,
   onNavigate,
+  simpleMode = false,
   t,
 }: HeaderProps) {
   const availableLangs = LANGUAGE_OPTIONS.filter(
@@ -46,7 +48,7 @@ export default function Header({
 
         {/* Zone 2 & 3: Compact Language selector, Unique Wish Code badge, Auth button, Settings */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {user && wishCode && (
+          {!simpleMode && user && wishCode && (
             <button
               type="button"
               onClick={() => onNavigate('my-wish')}
@@ -57,22 +59,24 @@ export default function Header({
             </button>
           )}
 
-          <label className="relative flex items-center">
-            <span className="sr-only">{t.interfaceLanguage}</span>
-            <Globe className="w-3.5 h-3.5 text-amber-300/85 absolute left-2 pointer-events-none" />
-            <select
-              value={language}
-              onChange={(e) => onChangeLanguage(e.target.value as SupportedLang)}
-              aria-label={t.interfaceLanguage}
-              className="h-9 max-w-[92px] sm:max-w-[144px] truncate pl-6 pr-2 rounded-lg bg-slate-900/90 border border-white/12 text-xs font-medium text-slate-200 focus:outline-none focus:border-amber-400/60 cursor-pointer appearance-none"
-            >
-              {availableLangs.map((lang) => (
-                <option key={lang.code} value={lang.code} className="bg-slate-950 text-slate-100">
-                  {lang.nativeName}
-                </option>
-              ))}
-            </select>
-          </label>
+          {!simpleMode && (
+            <label className="relative flex items-center">
+              <span className="sr-only">{t.interfaceLanguage}</span>
+              <Globe className="w-3.5 h-3.5 text-amber-300/85 absolute left-2 pointer-events-none" />
+              <select
+                value={language}
+                onChange={(e) => onChangeLanguage(e.target.value as SupportedLang)}
+                aria-label={t.interfaceLanguage}
+                className="h-9 max-w-[92px] sm:max-w-[144px] truncate pl-6 pr-2 rounded-lg bg-slate-900/90 border border-white/12 text-xs font-medium text-slate-200 focus:outline-none focus:border-amber-400/60 cursor-pointer appearance-none"
+              >
+                {availableLangs.map((lang) => (
+                  <option key={lang.code} value={lang.code} className="bg-slate-950 text-slate-100">
+                    {lang.nativeName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           {user ? (
             <button
@@ -95,14 +99,16 @@ export default function Header({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label={t.settingsTitle}
-            className="h-9 w-9 rounded-lg bg-slate-900/90 border border-white/12 hover:border-white/25 text-slate-300 hover:text-white transition-colors flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <Settings className="w-4 h-4" />
-          </button>
+          {!simpleMode && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label={t.settingsTitle}
+              className="h-9 w-9 rounded-lg bg-slate-900/90 border border-white/12 hover:border-white/25 text-slate-300 hover:text-white transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </header>

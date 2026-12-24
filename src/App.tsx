@@ -57,11 +57,23 @@ import ListeningView from './components/ListeningView.tsx';
 import MyWishView from './components/MyWishView.tsx';
 import AdminDashboard from './components/AdminDashboard.tsx';
 import LegalAndSettingsModal, { type ModalTab } from './components/LegalAndSettingsModal.tsx';
+import WishConnectionView from './components/WishConnectionView.tsx';
 
 const DRAFT_WISH_STORAGE_KEY = 'onewish_draft_wish';
 const SHARED_ONCE_STORAGE_KEY = 'onewish_shared_once';
 const GUEST_SHARE_COUNT_KEY = 'onewish_guest_share_count';
 const PENDING_REF_STORAGE_KEY = 'onewish_pending_ref';
+const LOCAL_DATA_RESET_KEY = 'onewish_simple_flow_reset_v1';
+const LEGACY_LOCAL_DATA_KEYS = [
+  DRAFT_WISH_STORAGE_KEY,
+  SHARED_ONCE_STORAGE_KEY,
+  GUEST_SHARE_COUNT_KEY,
+  PENDING_REF_STORAGE_KEY,
+  'onewish_guest_ref_code',
+  'onewish_live_current_coords',
+  'onewish_live_current_city',
+  'onewish_pending_unified_checkout',
+];
 
 function parseInitialViralSpot(): ViralSpotContext | null {
   const params = new URLSearchParams(window.location.search);
@@ -110,6 +122,17 @@ function detectInitialLanguage(): SupportedLang {
 }
 
 function MainApp() {
+  const isSimpleWishFlow = true;
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(LOCAL_DATA_RESET_KEY) === '1') return;
+      LEGACY_LOCAL_DATA_KEYS.forEach((key) => localStorage.removeItem(key));
+      localStorage.setItem(LOCAL_DATA_RESET_KEY, '1');
+    } catch (error) {
+      console.warn('Could not clear legacy wish data from this browser:', error);
+    }
+  }, []);
+
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('stripe_session_id') || params.get('payment_canceled')) {
@@ -246,6 +269,7 @@ function MainApp() {
 
   // Capture incoming ?ref= parameter even when navigating or before signing in
   useEffect(() => {
+    if (isSimpleWishFlow) return;
     const params = new URLSearchParams(window.location.search);
     const refParam = params.get('ref')?.trim();
     if (refParam) {
@@ -255,6 +279,7 @@ function MainApp() {
 
   // Load incoming Dual Star gift link (?dual=...) if present
   useEffect(() => {
+    if (isSimpleWishFlow) return;
     const params = new URLSearchParams(window.location.search);
     const dualId = params.get('dual');
     if (!dualId) return;
@@ -286,7 +311,7 @@ function MainApp() {
         },
       });
     });
-  }, [user]);
+  }, [user, isSimpleWishFlow]);
 
   // Authoritative server UTC time sync + 1s ticker
   useEffect(() => {
@@ -339,8 +364,8 @@ function MainApp() {
   }, []);
 
   useEffect(() => {
-    void refreshPublicData();
-  }, [refreshPublicData]);
+    if (!isSimpleWishFlow) void refreshPublicData();
+  }, [refreshPublicData, isSimpleWishFlow]);
 
   useEffect(() => {
     if (!user || !participant || !liveCurrentCity || participant.approxCity === liveCurrentCity) {
@@ -361,6 +386,16 @@ function MainApp() {
       setUser(nextUser);
       setAuthReady(true);
       if (!nextUser) {
+        setIsAdmin(false);
+        setUserProfile(null);
+        setParticipant(null);
+        setMyWish(null);
+        setDualLinks([]);
+        setInvitesJoined(0);
+        return;
+      }
+
+      if (isSimpleWishFlow) {
         setIsAdmin(false);
         setUserProfile(null);
         setParticipant(null);
@@ -424,9 +459,9 @@ function MainApp() {
                 newYearWishText: savedDraft.newYearWishText,
                 category: savedDraft.category,
                 language: savedDraft.language,
-                isPublic: savedDraft.isPublic,
-                countryConsent: true,
-                locationSharingEnabled: settings.locationSharingEnabled,
+                isPublic: false,
+                countryConsent: false,
+                locationSharingEnabled: false,
                 nameOnGlobeConsent: savedDraft.allowNameOnGlobe,
                 publicDotName: savedDraft.publicDotName,
                 rawLat: savedDraft.approxLat,
@@ -480,6 +515,7 @@ function MainApp() {
     liveCurrentCity,
     liveCurrentCoords,
     refreshPublicData,
+    isSimpleWishFlow,
   ]);
 
   const handleSignIn = async () => {
@@ -697,6 +733,7 @@ function MainApp() {
         onSignOut={handleSignOut}
         onOpenSettings={() => setModalTab('settings')}
         onNavigate={setActiveTab}
+        simpleMode={isSimpleWishFlow}
         t={t}
       />
 
@@ -720,6 +757,11 @@ function MainApp() {
           <div className="min-h-[60vh] flex items-center justify-center">
             <p className="font-display text-sm tracking-[0.2em] text-amber-300">WISH TOGETHER</p>
           </div>
+        ) : isSimpleWishFlow ? (
+          <WishConnectionView
+            user={user}
+            onSignIn={() => void handleSignIn()}
+          />
         ) : (
           <>
             {activeTab === 'home' && (
@@ -855,24 +897,26 @@ function MainApp() {
         )}
       </main>
 
-      <BottomNav activeTab={activeTab} onSelect={setActiveTab} t={t} />
+      {!isSimpleWishFlow && <BottomNav activeTab={activeTab} onSelect={setActiveTab} t={t} />}
 
-      <LegalAndSettingsModal
-        activeTab={modalTab}
-        onClose={() => setModalTab(null)}
-        onSelectTab={setModalTab}
-        language={language}
-        onChangeLanguage={handleChangeLanguage}
-        selectedCountry={selectedCountry}
-        countryCatalog={countryCatalog}
-        onChangeCountry={setSelectedCountry}
-        isAdmin={isAdmin}
-        onOpenAdmin={() => {
-          setModalTab(null);
-          setActiveTab('admin');
-        }}
-        t={t}
-      />
+      {!isSimpleWishFlow && (
+        <LegalAndSettingsModal
+          activeTab={modalTab}
+          onClose={() => setModalTab(null)}
+          onSelectTab={setModalTab}
+          language={language}
+          onChangeLanguage={handleChangeLanguage}
+          selectedCountry={selectedCountry}
+          countryCatalog={countryCatalog}
+          onChangeCountry={setSelectedCountry}
+          isAdmin={isAdmin}
+          onOpenAdmin={() => {
+            setModalTab(null);
+            setActiveTab('admin');
+          }}
+          t={t}
+        />
+      )}
     </div>
   );
 }

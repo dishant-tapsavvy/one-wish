@@ -215,7 +215,7 @@ export default function OneWishView({
   );
   const [wishLang, setWishLang] = useState<string>(myWish?.language || draftWish?.language || language);
   const [wishCity, setWishCity] = useState<string>(
-    participant?.approxCity || draftWish?.city || liveCurrentCity || selectedCountry.city,
+    participant?.approxCity || draftWish?.city || '',
   );
   const [isPublic, setIsPublic] = useState<boolean>(
     myWish ? myWish.isPublic : draftWish ? draftWish.isPublic : true,
@@ -263,15 +263,13 @@ export default function OneWishView({
     return [{
       recipientLabel: '',
       recipientCountryCode: country.code,
-      recipientCity: country.city,
+      recipientCity: '',
       note: '',
     }];
   });
   const [dualBusy, setDualBusy] = useState(false);
   const [dualError, setDualError] = useState<string | null>(null);
   const [copiedDualLinkId, setCopiedDualLinkId] = useState<string | null>(null);
-  const [refCodeCopied, setRefCodeCopied] = useState(false);
-  const [refInviteCopied, setRefInviteCopied] = useState(false);
   const [claimedBanner, setClaimedBanner] = useState<string | null>(null);
   const [liveCoords, setLiveCoords] = useState<{ lat: number; lng: number } | null>(() => {
     if (participant?.approxLat !== undefined && participant?.approxLng !== undefined) {
@@ -292,12 +290,6 @@ export default function OneWishView({
   const [connectingIncomingDual, setConnectingIncomingDual] = useState(false);
   const [incomingAllowName, setIncomingAllowName] = useState(false);
   const [incomingMyName, setIncomingMyName] = useState('');
-
-  useEffect(() => {
-    if (!draftWish && !participant?.approxCity) {
-      setWishCity(liveCurrentCity || selectedCountry.city);
-    }
-  }, [selectedCountry.city, draftWish, participant?.approxCity, liveCurrentCity]);
 
   useEffect(() => {
     if (
@@ -351,7 +343,7 @@ export default function OneWishView({
       {
         recipientLabel: '',
         recipientCountryCode: country.code,
-        recipientCity: country.city,
+        recipientCity: '',
         note: '',
       },
     ]);
@@ -363,7 +355,7 @@ export default function OneWishView({
       {
         recipientLabel: '',
         recipientCountryCode: country.code,
-        recipientCity: country.city,
+        recipientCity: '',
         note: '',
       },
     ]);
@@ -389,6 +381,7 @@ export default function OneWishView({
     const { activeUser, provider, transactionId, pending } = args;
     const matchedCountry =
       countryCatalog.find((c) => c.code === pending.countryCode) || selectedCountry;
+    let wishSaveFailed = false;
 
     let verifiedParticipant = participant;
     if (!verifiedParticipant || verifiedParticipant.paymentStatus !== 'paid') {
@@ -411,26 +404,31 @@ export default function OneWishView({
           : `Payment verified! Your participant ID is ${verifiedParticipant.participantCode}.`,
       );
 
-      if (draftWish && !myWish) {
-        const savedWish = await submitOrUpdateWish({
-          uid: activeUser.uid,
-          participant: verifiedParticipant,
-          userProfile,
-          country: matchedCountry,
-          text: draftWish.text,
-          newYearWishText: draftWish.newYearWishText,
-          category: draftWish.category,
-          language: draftWish.language,
-          isPublic: draftWish.isPublic,
-          countryConsent: true,
-          locationSharingEnabled: settings.locationSharingEnabled ? pending.locationConsent : false,
-          nameOnGlobeConsent: pending.nameOnGlobeConsent,
-          publicDotName: pending.publicDotName,
-          rawLat: draftWish.approxLat,
-          rawLng: draftWish.approxLng,
-          initialShareCount: shareCount,
-        });
-        onWishUpdated(savedWish.wish, savedWish.isNew);
+      if (draftWish && !myWish && draftWish.text.trim().length >= 3) {
+        try {
+          const savedWish = await submitOrUpdateWish({
+            uid: activeUser.uid,
+            participant: verifiedParticipant,
+            userProfile,
+            country: matchedCountry,
+            text: draftWish.text,
+            newYearWishText: draftWish.newYearWishText,
+            category: draftWish.category,
+            language: draftWish.language,
+            isPublic: draftWish.isPublic,
+            countryConsent: true,
+            locationSharingEnabled: settings.locationSharingEnabled ? pending.locationConsent : false,
+            nameOnGlobeConsent: pending.nameOnGlobeConsent,
+            publicDotName: pending.publicDotName,
+            rawLat: draftWish.approxLat,
+            rawLng: draftWish.approxLng,
+            initialShareCount: shareCount,
+          });
+          onWishUpdated(savedWish.wish, savedWish.isNew);
+        } catch (error) {
+          console.error('Could not save the draft wish during connection activation:', error);
+          wishSaveFailed = true;
+        }
       }
     }
 
@@ -489,6 +487,11 @@ export default function OneWishView({
       );
     }
     if (dualDrafts.length > 0) resetDualRecipients();
+    if (wishSaveFailed) {
+      setPaymentSuccessInfo(
+        'Your connection was created, but your wish could not be saved. Please try saving it again from the wish form.',
+      );
+    }
   };
 
   // Handle Stripe Checkout redirect return (?stripe_session_id=...)
@@ -642,7 +645,7 @@ export default function OneWishView({
         : blurCoordinates(selectedCountry.lat, selectedCountry.lng);
       const assignedNumber =
         draftWish?.wishNumber || Math.max(1, (stats.wishesSubmitted || 0) + 1);
-      const cleanCity = wishCity.trim().slice(0, 80) || selectedCountry.city;
+      const cleanCity = wishCity.trim().slice(0, 80);
 
       const cleanDotName =
         allowNameOnGlobe && publicDotName.trim()
@@ -828,12 +831,12 @@ export default function OneWishView({
         return {
           publicNames: Boolean(allowDualSenderName && cleanSenderLabel),
           ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
-          senderCity: liveCurrentCity || participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city,
+          senderCity: liveCurrentCity || participant?.approxCity || draftWish?.city || wishCity.trim(),
           senderCountryCode: participant?.countryCode || selectedCountry.code,
           senderLat: originLat,
           senderLng: originLng,
           recipientLabel: recipient.recipientLabel.trim(),
-          recipientCity: recipient.recipientCity.trim() || recipientCountry.city,
+          recipientCity: recipient.recipientCity.trim(),
           recipientCountryCode: recipientCountry.code,
           recipientLat: destCoords.approxLat,
           recipientLng: destCoords.approxLng,
@@ -848,7 +851,7 @@ export default function OneWishView({
         linkId: viralSpot.dualLink.id,
         recipientLat: originLat,
         recipientLng: originLng,
-        recipientCity: liveCurrentCity || wishCity.trim() || selectedCountry.city,
+        recipientCity: liveCurrentCity || wishCity.trim(),
         recipientCountryCode: selectedCountry.code,
         recipientNameConsent: wantIncomingName || wantPlanName,
         ...(resolvedDotName ? { recipientLabel: resolvedDotName } : {}),
@@ -1081,12 +1084,12 @@ export default function OneWishView({
           senderUid: user.uid,
           publicNames: Boolean(allowDualSenderName && cleanSenderLabel),
           ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
-          senderCity: liveCurrentCity || participant.approxCity || draftWish?.city || wishCity || selectedCountry.city,
+          senderCity: liveCurrentCity || participant.approxCity || draftWish?.city || wishCity.trim(),
           senderCountryCode: participant.countryCode || selectedCountry.code,
           senderLat: originLat,
           senderLng: originLng,
           recipientLabel: recipient.recipientLabel.trim(),
-          recipientCity: recipient.recipientCity.trim() || recipientCountry.city,
+          recipientCity: recipient.recipientCity.trim(),
           recipientCountryCode: recipientCountry.code,
           recipientLat: destCoords.approxLat,
           recipientLng: destCoords.approxLng,
@@ -1141,7 +1144,7 @@ export default function OneWishView({
       const claimedLink = await claimDualStarLink(viralSpot.dualLink.id, user.uid, {
         recipientLat: originLat,
         recipientLng: originLng,
-        recipientCity: wishCity.trim() || participant.approxCity || selectedCountry.city,
+        recipientCity: wishCity.trim() || participant.approxCity || '',
         recipientCountryCode: selectedCountry.code,
         recipientNameConsent: wantName,
         ...(wantName && label ? { recipientLabel: label } : {}),
@@ -1236,7 +1239,7 @@ export default function OneWishView({
           Boolean(viralSpot.dualLink.recipientSubscriptionPaid))),
   );
 
-  const activeCity = liveCurrentCity || participant?.approxCity || draftWish?.city || wishCity || selectedCountry.city;
+  const activeCity = liveCurrentCity || participant?.approxCity || draftWish?.city || wishCity.trim();
   const activeCountryName = participant?.countryName || draftWish?.countryName || selectedCountry.name;
   const activeCountryCode = participant?.countryCode || draftWish?.countryCode || selectedCountry.code;
   const activeLat = liveCoords?.lat ?? participant?.approxLat ?? draftWish?.approxLat ?? selectedCountry.lat;
@@ -1788,10 +1791,7 @@ export default function OneWishView({
                 value={selectedCountry.code}
                 onChange={(e) => {
                   const found = countryCatalog.find((c) => c.code === e.target.value);
-                  if (found) {
-                    onChangeCountry(found);
-                    setWishCity(found.city);
-                  }
+                  if (found) onChangeCountry(found);
                 }}
                 className="w-full h-11 px-3 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
               >
@@ -2168,7 +2168,7 @@ export default function OneWishView({
 
         {/* Active Plan & Referral Code Summary */}
         {(isPaidParticipant && participant) || myPromoReferralCode ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-950/75 border border-emerald-400/25">
+          <div className="p-4 rounded-2xl bg-slate-950/75 border border-emerald-400/25">
             <div>
               <p className="text-[11px] text-slate-400">{t.uniqueWishCodeLabel}</p>
               <p className="font-mono-num text-base font-bold text-amber-300">
@@ -2177,45 +2177,6 @@ export default function OneWishView({
               <p className="text-[11px] text-emerald-300 font-semibold mt-0.5">
                 {t.joinedWithCount.replace('{count}', String(trueJoinedCount))}
               </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-slate-400">{t.myReferralCode}</p>
-              <div className="flex flex-wrap items-center gap-2 mt-0.5">
-                <span className="font-mono-num text-sm font-bold text-emerald-300">
-                  {myPromoReferralCode}
-                </span>
-                {myPromoReferralCode && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(myPromoReferralCode).then(() => {
-                          setRefCodeCopied(true);
-                          setTimeout(() => setRefCodeCopied(false), 2000);
-                        });
-                      }}
-                      className="px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {refCodeCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      <span>{refCodeCopied ? t.linkCopied : t.copyReferralCodeBtn}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const inviteLink = `${window.location.origin}/?ref=${encodeURIComponent(wishCodeToLookupId(myPromoReferralCode))}`;
-                        void navigator.clipboard.writeText(inviteLink).then(() => {
-                          setRefInviteCopied(true);
-                          setTimeout(() => setRefInviteCopied(false), 2000);
-                        });
-                      }}
-                      className="px-2 py-0.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/35 text-[11px] text-amber-200 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      {refInviteCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      <span>{refInviteCopied ? t.linkCopied : t.copyWishInviteLink}</span>
-                    </button>
-                  </>
-                )}
-              </div>
             </div>
           </div>
         ) : null}
@@ -2495,11 +2456,7 @@ export default function OneWishView({
                         disabled={dualBusy}
                         value={recipient.recipientCountryCode}
                         onChange={(e) => {
-                          const found = countryCatalog.find((c) => c.code === e.target.value);
-                          updateDualRecipient(index, {
-                            recipientCountryCode: e.target.value,
-                            ...(found ? { recipientCity: found.city } : {}),
-                          });
+                          updateDualRecipient(index, { recipientCountryCode: e.target.value });
                         }}
                         className="w-full h-11 px-3 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
                       >

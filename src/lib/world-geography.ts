@@ -429,7 +429,7 @@ export function drawRealEarth2D(params: {
   const fromPt = projectOrthographic(userPin.lng, userPin.lat, centerLng, centerLat, cx, cy, radius * 0.94);
   const renderedDestLabels: { label?: string; locked?: boolean; pt: OrthoProjectedPoint }[] = [];
 
-  for (const target of resolvedDualTargets.slice(0, 10)) {
+  for (const target of resolvedDualTargets) {
     const originLat = target.fromLat ?? userPin.lat;
     const originLng = target.fromLng ?? userPin.lng;
     const toPt = projectOrthographic(target.lng, target.lat, centerLng, centerLat, cx, cy, radius * 0.94);
@@ -549,7 +549,7 @@ export function drawRealEarth2D(params: {
   };
   const placedLabels: { x: number; y: number }[] = [];
   if (userPin.label) {
-    drawDotNamePill(ctx, userPin.label, fromPt.x, fromPt.y, globeBounds, 'gold', 2.05);
+    drawDotNamePill(ctx, userPin.label, fromPt.x, fromPt.y, globeBounds, 'gold', 1.45);
     placedLabels.push({ x: fromPt.x, y: fromPt.y });
   }
   for (const dest of renderedDestLabels) {
@@ -564,7 +564,7 @@ export function drawRealEarth2D(params: {
     );
     if (overlaps) continue;
     placedLabels.push({ x: dest.pt.x, y: dest.pt.y });
-    drawDotNamePill(ctx, dest.label, dest.pt.x, dest.pt.y, globeBounds, 'teal', 2.05);
+    drawDotNamePill(ctx, dest.label, dest.pt.x, dest.pt.y, globeBounds, 'teal', 1.1);
   }
 }
 
@@ -704,13 +704,13 @@ function drawDotNamePill(
   const clean = text.trim().slice(0, 28);
   if (!clean) return;
   ctx.save();
-  const fontSize = Math.round(11 * scale);
-  ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+  const fontSize = Math.round(10 * scale);
+  ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
   const textW = ctx.measureText(clean).width;
-  const padX = Math.round(7 * scale);
+  const padX = Math.round(5 * scale);
   const boxW = textW + padX * 2;
-  const boxH = Math.round(19 * scale);
-  const offset = Math.round(12 * scale);
+  const boxH = Math.round(16 * scale);
+  const offset = Math.round(10 * scale);
 
   let bx = dotX - boxW / 2;
   let by = dotY - offset - boxH;
@@ -720,15 +720,12 @@ function drawDotNamePill(
   bx = Math.max(bounds.left + 4 * scale, Math.min(bounds.right - boxW - 4 * scale, bx));
   by = Math.max(bounds.top + 4 * scale, Math.min(bounds.bottom - boxH - 4 * scale, by));
 
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
-  ctx.strokeStyle = variant === 'gold' ? 'rgba(250, 204, 21, 0.88)' : 'rgba(45, 212, 191, 0.82)';
-  ctx.lineWidth = Math.max(1, scale * 0.9);
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
   ctx.beginPath();
-  ctx.roundRect(bx, by, boxW, boxH, Math.round(6 * scale));
+  ctx.roundRect(bx, by, boxW, boxH, Math.round(4 * scale));
   ctx.fill();
-  ctx.stroke();
 
-  ctx.fillStyle = variant === 'gold' ? '#fef08a' : '#ccfbf1';
+  ctx.fillStyle = variant === 'gold' ? '#fef3c7' : '#ccfbf1';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(clean, bx + boxW / 2, by + boxH / 2 + 0.5 * scale);
@@ -1072,7 +1069,7 @@ export function drawHorizontalEarth2D(params: {
 
   // Render all consented dot name labels & lock icons cleanly inside the map area
   const placedBoxes: { x: number; y: number }[] = [];
-  for (const item of labelQueue.slice(-18).reverse()) {
+  for (const item of [...labelQueue].reverse()) {
     if (item.variant === 'locked') {
       drawDotLockBadge(ctx, item.x, item.y, mapBounds, 1);
       placedBoxes.push({ x: item.x, y: item.y });
@@ -1083,7 +1080,8 @@ export function drawHorizontalEarth2D(params: {
     );
     if (tooClose) continue;
     placedBoxes.push({ x: item.x, y: item.y });
-    drawDotNamePill(ctx, item.text, item.x, item.y, mapBounds, item.variant);
+    const scale = item.variant === 'teal' ? 0.82 : 0.9;
+    drawDotNamePill(ctx, item.text, item.x, item.y, mapBounds, item.variant, scale);
   }
 
   ctx.restore();
