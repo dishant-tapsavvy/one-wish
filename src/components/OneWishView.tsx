@@ -19,17 +19,20 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { authFetch } from '../lib/firebase.ts';
+import { getLocalNewYear2027Timestamp } from '../lib/event-time.ts';
 import { computeSphericalMidpoint } from '../lib/world-geography.ts';
 import {
   PAYMENTS_TEMPORARILY_DISABLED,
   blurCoordinates,
   claimDualStarLink,
   createDualStarLink,
+  fetchDualStarWish,
   normalizeReferralCodeDisplay,
   recordFailedPaymentAttempt,
   recordFreeWishReferral,
   registerVerifiedParticipant,
   submitOrUpdateWish,
+  scheduleWishReminder,
   updateWishPublicVisibility,
   validateReferralCode,
   wishCodeToLookupId,
@@ -61,6 +64,7 @@ import ShareCard916 from './ShareCard916.tsx';
 
 interface PendingDualStarDraft {
   publicNames: boolean;
+  shareWishWithRecipient: boolean;
   senderLabel?: string;
   senderCity: string;
   senderCountryCode: string;
@@ -250,6 +254,8 @@ export default function OneWishView({
     draftWish?.reminderEmail || user?.email || '',
   );
   const [reminderSaved, setReminderSaved] = useState(false);
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderError, setReminderError] = useState<string | null>(null);
 
   // Unified Global Plan & Dual Star state
   const [wantDualStar, setWantDualStar] = useState(
@@ -293,6 +299,10 @@ export default function OneWishView({
   const [connectingIncomingDual, setConnectingIncomingDual] = useState(false);
   const [incomingAllowName, setIncomingAllowName] = useState(false);
   const [incomingMyName, setIncomingMyName] = useState('');
+  const [allowDualWishReveal, setAllowDualWishReveal] = useState(false);
+  const [linkedWishText, setLinkedWishText] = useState<string | null>(null);
+  const [linkedWishError, setLinkedWishError] = useState<string | null>(null);
+  const [loadingLinkedWish, setLoadingLinkedWish] = useState(false);
 
   useEffect(() => {
     if (
@@ -330,6 +340,29 @@ export default function OneWishView({
     () => dualLinks.filter((link) => link.senderUid === user?.uid),
     [dualLinks, user?.uid],
   );
+  const canRevealLinkedWish = Boolean(
+    user &&
+      viralSpot?.dualLink?.shareWishWithRecipient &&
+      viralSpot.dualLink.claimedByUid === user.uid,
+  );
+
+  useEffect(() => {
+    setLinkedWishText(null);
+    setLinkedWishError(null);
+  }, [viralSpot?.dualLink?.id]);
+
+  const handleRevealLinkedWish = async () => {
+    if (!viralSpot?.dualLink || !canRevealLinkedWish || loadingLinkedWish) return;
+    setLoadingLinkedWish(true);
+    setLinkedWishError(null);
+    try {
+      setLinkedWishText(await fetchDualStarWish(viralSpot.dualLink.id));
+    } catch (error) {
+      setLinkedWishError(error instanceof Error ? error.message : 'Could not load the shared wish.');
+    } finally {
+      setLoadingLinkedWish(false);
+    }
+  };
 
   const updateDualRecipient = (index: number, updates: Partial<DualRecipientDraft>) => {
     setDualRecipients((current) =>
@@ -465,6 +498,7 @@ export default function OneWishView({
       const link = await createDualStarLink({
         senderUid: activeUser.uid,
         publicNames: draft.publicNames,
+        shareWishWithRecipient: draft.shareWishWithRecipient,
         ...(draft.senderLabel ? { senderLabel: draft.senderLabel } : {}),
         senderCity: draft.senderCity,
         senderCountryCode: draft.senderCountryCode,
@@ -775,8 +809,32 @@ export default function OneWishView({
     }
   };
 
-  const handleSaveReminder = () => {
-    if (!reminderEmail.trim() || !reminderEmail.includes('@')) return;
+  const handleSaveReminder = async () => {
+    setReminderError(null);
+    if (!user) {
+      setReminderError('Sign in with a verified email address to schedule the reminder.');
+      onSignIn();
+      return;
+    }
+    if (!user.emailVerified || !user.email) {
+      setReminderError('Verify your account email before scheduling the reminder.');
+      return;
+    }
+    if (reminderEmail.trim().toLowerCase() !== user.email.toLowerCase()) {
+      setReminderError('The reminder can only be sent to your verified account email.');
+      return;
+    }
+    if (reminderBusy) return;
+    setReminderBusy(true);
+    try {
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (!timeZone) throw new Error('Could not detect your local time zone.');
+      await scheduleWishReminder(timeZone);
+    } catch (error) {
+      setReminderError(error instanceof Error ? error.message : 'Could not schedule your reminder.');
+      setReminderBusy(false);
+      return;
+    }
     if (draftWish) {
       onSaveDraftWish({
         ...draftWish,
@@ -785,6 +843,7 @@ export default function OneWishView({
     }
     setReminderSaved(true);
     setTimeout(() => setReminderSaved(false), 3000);
+    setReminderBusy(false);
   };
 
   const loadRazorpayScript = (): Promise<boolean> =>
@@ -833,6 +892,7 @@ export default function OneWishView({
         const destCoords = blurCoordinates(recipientCountry.lat, recipientCountry.lng);
         return {
           publicNames: Boolean(allowDualSenderName && cleanSenderLabel),
+          shareWishWithRecipient: allowDualWishReveal,
           ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
           senderCity: liveCurrentCity || participant?.approxCity || draftWish?.city || wishCity.trim(),
           senderCountryCode: participant?.countryCode || selectedCountry.code,
@@ -1086,6 +1146,7 @@ export default function OneWishView({
         const link = await createDualStarLink({
           senderUid: user.uid,
           publicNames: Boolean(allowDualSenderName && cleanSenderLabel),
+          shareWishWithRecipient: allowDualWishReveal,
           ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
           senderCity: liveCurrentCity || participant.approxCity || draftWish?.city || wishCity.trim(),
           senderCountryCode: participant.countryCode || selectedCountry.code,
@@ -1217,7 +1278,7 @@ export default function OneWishView({
     resolvedWishCode || participant?.referralCode || freeReferralCode || '';
   const hasPlacedWish = Boolean(myWish || draftWish);
   const localMidnightTargetMs = useMemo(
-    () => new Date(2027, 0, 1, 0, 0, 0, 0).getTime(),
+    () => getLocalNewYear2027Timestamp(),
     [],
   );
   const wishCountdown = useMemo(() => {
@@ -1641,6 +1702,32 @@ export default function OneWishView({
           <Sparkles className="w-5 h-5 text-amber-300 shrink-0" />
           <span>{claimedBanner}</span>
         </div>
+      )}
+
+      {canRevealLinkedWish && (
+        <section className="p-4 rounded-2xl bg-slate-950/80 border border-amber-400/35 space-y-3">
+          <div>
+            <h2 className="font-display text-sm font-bold text-amber-200">Your connection shared a wish</h2>
+            <p className="mt-1 text-xs text-slate-300">
+              The wish stays hidden until you choose to reveal it.
+            </p>
+          </div>
+          {linkedWishText ? (
+            <p className="rounded-xl bg-slate-900 p-3 text-sm leading-relaxed text-white">
+              “{linkedWishText}”
+            </p>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleRevealLinkedWish()}
+              disabled={loadingLinkedWish}
+              className="min-h-10 px-4 rounded-xl bg-amber-300 text-slate-950 text-xs font-bold disabled:opacity-60"
+            >
+              {loadingLinkedWish ? 'Loading wish…' : 'Show my friend’s wish'}
+            </button>
+          )}
+          {linkedWishError && <p role="alert" className="text-xs text-rose-300">{linkedWishError}</p>}
+        </section>
       )}
 
       {paymentSuccessInfo && (
@@ -2173,6 +2260,44 @@ export default function OneWishView({
               Add 1 January to my calendar
             </button>
           </div>
+          <div className="border-t border-white/10 pt-4 space-y-2.5">
+            <label htmlFor="wish-reminder-email" className="block text-xs font-medium text-slate-200">
+              Email me a reminder on 1 January 2027
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="wish-reminder-email"
+                type="email"
+                autoComplete="email"
+                readOnly={Boolean(user?.email)}
+                value={reminderEmail}
+                onChange={(event) => {
+                  setReminderEmail(event.target.value);
+                  setReminderSaved(false);
+                }}
+                maxLength={254}
+                placeholder="Your verified account email"
+                className="min-w-0 flex-1 h-11 px-3 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveReminder()}
+                disabled={reminderBusy || reminderSaved}
+                className="min-h-11 px-4 rounded-xl bg-amber-400/15 border border-amber-400/40 text-xs font-semibold text-amber-200 disabled:opacity-60"
+              >
+                {reminderBusy ? 'Scheduling…' : reminderSaved ? 'Reminder scheduled' : 'Schedule email reminder'}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400">
+              Sent to your verified account email at midnight in your device’s time zone. No wish text is included in the email.
+            </p>
+            {reminderError && <p role="alert" className="text-xs text-rose-300">{reminderError}</p>}
+            {reminderSaved && (
+              <p role="status" className="text-xs text-emerald-300">
+                Your email reminder is scheduled for your local midnight.
+              </p>
+            )}
+          </div>
         </section>
       )}
 
@@ -2383,6 +2508,18 @@ export default function OneWishView({
                     : t.recipientLockedNotice}
                 </span>
               </div>
+
+              <label className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowDualWishReveal}
+                  onChange={(event) => setAllowDualWishReveal(event.target.checked)}
+                  className="mt-0.5 accent-amber-400"
+                />
+                <span>
+                  Let this recipient choose whether to view my wish after connecting. The wish stays hidden until they tap “Show.”
+                </span>
+              </label>
 
               <EarthGlobe
                 compact

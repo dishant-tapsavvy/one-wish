@@ -351,6 +351,7 @@ export interface DualStarLink {
   id: string;
   publicConnectionId?: string;
   publicNames?: boolean;
+  shareWishWithRecipient?: boolean;
   senderUid: string;
   senderLabel?: string;
   senderCity: string;
@@ -446,6 +447,15 @@ export interface DualArc {
   recipientLocked?: boolean;
 }
 
+export interface EarthShare {
+  fromLat: number;
+  fromLng: number;
+  toLat: number;
+  toLng: number;
+  fromName?: string;
+  toName?: string;
+}
+
 export interface ViralSpotContext {
   city: string;
   countryCode: string;
@@ -458,6 +468,7 @@ export interface ViralSpotContext {
     id: string;
     senderUid: string;
     senderLabel?: string;
+    shareWishWithRecipient?: boolean;
     senderCity: string;
     recipientCity: string;
     recipientLabel: string;

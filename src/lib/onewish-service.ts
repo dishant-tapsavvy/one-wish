@@ -17,6 +17,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { auth, authFetch, db, handleFirestoreError, OperationType } from './firebase.ts';
+import { getLocalNewYear2027Timestamp } from './event-time.ts';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   DEFAULT_COUNTRY_CATALOG,
@@ -204,13 +205,16 @@ export function parseCountryCatalog(settings?: GlobalSettings | null): CountryCo
   return DEFAULT_COUNTRY_CATALOG;
 }
 
-export async function fetchAuthoritativeServerTime(): Promise<{
+export async function fetchAuthoritativeServerTime(timeZone?: string): Promise<{
   serverUtcMs: number;
   eventTimestampUtc: string;
   eventReached: boolean;
 }> {
   try {
-    const res = await fetch('/api/time', { cache: 'no-store' });
+    const zone = timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const params = new URLSearchParams();
+    if (zone) params.set('timeZone', zone);
+    const res = await fetch(`/api/time?${params.toString()}`, { cache: 'no-store' });
     if (res.ok) {
       const data = await res.json();
       return {
@@ -223,12 +227,25 @@ export async function fetchAuthoritativeServerTime(): Promise<{
     // Graceful network fallback
   }
   const now = Date.now();
-  const target = Date.parse(EVENT_TARGET_UTC);
+  const target = getLocalNewYear2027Timestamp();
   return {
     serverUtcMs: now,
-    eventTimestampUtc: EVENT_TARGET_UTC,
+    eventTimestampUtc: new Date(target).toISOString(),
     eventReached: now >= target,
   };
+}
+
+export async function scheduleWishReminder(timeZone: string): Promise<void> {
+  const response = await authFetch('/api/reminders/schedule', {
+    method: 'POST',
+    body: JSON.stringify({ timeZone }),
+  });
+  const result = (await response.json().catch(() => ({}))) as { error?: unknown };
+  if (!response.ok) {
+    throw new Error(
+      typeof result.error === 'string' ? result.error : 'Could not schedule your email reminder.',
+    );
+  }
 }
 
 export function detectInitialVisitorCountrySync(catalog: CountryConfig[]): CountryConfig {
@@ -1636,6 +1653,7 @@ export async function fetchRandomPublicWish(excludeUid?: string): Promise<Wish |
 export async function createDualStarLink(params: {
   senderUid: string;
   senderLabel?: string;
+  shareWishWithRecipient?: boolean;
   senderCity: string;
   senderCountryCode: string;
   senderLat: number;
@@ -1663,6 +1681,7 @@ export async function createDualStarLink(params: {
     id,
     publicConnectionId,
     publicNames,
+    shareWishWithRecipient: Boolean(params.shareWishWithRecipient),
     senderUid: params.senderUid,
     ...(cleanSenderLabel ? { senderLabel: cleanSenderLabel } : {}),
     senderCity: params.senderCity.trim().slice(0, 80) || 'Origin City',
@@ -1709,13 +1728,33 @@ export async function createDualStarLink(params: {
   }
 }
 
+export async function fetchDualStarWish(linkId: string): Promise<string> {
+  const response = await authFetch('/api/dual-star/reveal-wish', {
+    method: 'POST',
+    body: JSON.stringify({ linkId }),
+  });
+  const result = (await response.json().catch(() => ({}))) as {
+    error?: unknown;
+    wishText?: unknown;
+  };
+  if (!response.ok) {
+    throw new Error(
+      typeof result.error === 'string' ? result.error : 'Could not load the shared wish.',
+    );
+  }
+  if (typeof result.wishText !== 'string' || !result.wishText.trim()) {
+    throw new Error('No wish is available to show for this connection.');
+  }
+  return result.wishText;
+}
+
 export async function fetchDualStarLink(linkId: string): Promise<DualStarLink | null> {
   if (!linkId || !/^[a-zA-Z0-9_-]{1,128}$/.test(linkId)) return null;
   try {
     const snap = await getDoc(doc(db, 'dual_stars', linkId));
     return snap.exists() ? (snap.data() as DualStarLink) : null;
-  } catch {
-    return null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `dual_stars/${linkId}`);
   }
 }
 
@@ -2074,43 +2113,20 @@ export async function respondToConnectionRequest(params: {
   recipientLat?: number;
   recipientLng?: number;
 }): Promise<ConnectionRequest> {
-  const requestRef = doc(db, 'connection_requests', params.requestId);
-  const now = new Date().toISOString();
-  try {
-    return await runTransaction(db, async (transaction) => {
-      const snapshot = await transaction.get(requestRef);
-      if (!snapshot.exists()) throw new Error('This connection request no longer exists.');
-      const existing = snapshot.data() as ConnectionRequest;
-      if (existing.recipientUid !== params.uid) throw new Error('Only the recipient can respond.');
-      if (existing.status !== 'pending') throw new Error('This request has already been answered.');
-
-      const update: DocumentData = {
-        status: params.action,
-        respondedAt: now,
-      };
-      if (params.action === 'accepted') {
-        update.recipientName = params.recipientName?.trim().slice(0, 32) || deleteField();
-        update.recipientCity = (params.recipientCity || '').trim().slice(0, 80);
-        update.recipientCountryCode = (params.recipientCountryCode || '').toUpperCase().slice(0, 2);
-        update.recipientLat = Number((params.recipientLat ?? 0).toFixed(2));
-        update.recipientLng = Number((params.recipientLng ?? 0).toFixed(2));
-      }
-      if (params.action === 'blocked') update.blockedByUid = params.uid;
-      transaction.update(requestRef, update);
-      return {
-        ...existing,
-        ...update,
-        status: params.action,
-        respondedAt: now,
-      } as ConnectionRequest;
-    });
-  } catch (error) {
-    if (error instanceof Error && [
-      'This connection request no longer exists.',
-      'Only the recipient can respond.',
-      'This request has already been answered.',
-    ].includes(error.message)) throw error;
-    handleFirestoreError(error, OperationType.UPDATE, `connection_requests/${params.requestId}`);
+  const response = await authFetch('/api/connection-requests/respond', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  });
+  const result = (await response.json()) as {
+    error?: unknown;
+    request?: ConnectionRequest;
+  };
+  if (!response.ok) {
+    throw new Error(
+      typeof result.error === 'string' ? result.error : 'Could not update the connection request.',
+    );
   }
+  if (!result.request) throw new Error('The server returned an invalid connection response.');
+  return result.request;
 }
 

@@ -2,13 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Globe, Lock, Map as MapIcon } from 'lucide-react';
+import { Globe, Lock, Map as MapIcon, Share2, X } from 'lucide-react';
 import {
   computeSphericalMidpoint,
   drawHorizontalEarth2D,
   MAJOR_CITY_CLUSTERS,
   paintEquirectangularEarth,
 } from '../lib/world-geography.ts';
+import {
+  distanceBetweenCoordinatesKm,
+  MIN_CONNECTION_DISTANCE_KM,
+} from '../lib/geo-distance.ts';
 import type { TranslationBundle } from '../i18n/translations.ts';
 import type { DualArc, EarthMarker } from '../types/onewish.ts';
 
@@ -21,8 +25,64 @@ interface EarthGlobeProps {
   wishLaunchCount?: number;
   celebrationActive?: boolean;
   onSelectMarker?: (marker: EarthMarker) => void;
+  shareUrl?: string;
   compact?: boolean;
   t?: TranslationBundle;
+}
+
+interface GlobeLabelSpec {
+  key: string;
+  lat: number;
+  lng: number;
+  text: string;
+  variant: 'gold' | 'teal' | 'small' | 'connected' | 'locked' | 'cluster';
+}
+
+interface MarkerCluster {
+  key: string;
+  lat: number;
+  lng: number;
+  markers: EarthMarker[];
+}
+
+interface LabelScreenBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function overlapsExistingLabel(
+  candidate: LabelScreenBounds,
+  collisionGrid: Map<string, LabelScreenBounds[]>,
+): boolean {
+  const gap = 3;
+  const searchBounds = {
+    left: candidate.left - gap,
+    right: candidate.right + gap,
+    top: candidate.top - gap,
+    bottom: candidate.bottom + gap,
+  };
+  return getLabelCollisionCells(searchBounds).some((cell) =>
+    (collisionGrid.get(cell) || []).some(
+      (label) =>
+        candidate.left < label.right + gap &&
+        candidate.right + gap > label.left &&
+        candidate.top < label.bottom + gap &&
+        candidate.bottom + gap > label.top,
+    ),
+  );
+}
+
+function getLabelCollisionCells(bounds: LabelScreenBounds): string[] {
+  const cellSize = 64;
+  const cells: string[] = [];
+  for (let x = Math.floor(bounds.left / cellSize); x <= Math.floor(bounds.right / cellSize); x++) {
+    for (let y = Math.floor(bounds.top / cellSize); y <= Math.floor(bounds.bottom / cellSize); y++) {
+      cells.push(`${x}:${y}`);
+    }
+  }
+  return cells;
 }
 
 // Curated intercontinental arc index pairs into MAJOR_CITY_CLUSTERS (matches reference network lines)
@@ -106,6 +166,7 @@ export default function EarthGlobe({
   wishLaunchCount = 0,
   celebrationActive = false,
   onSelectMarker,
+  shareUrl,
   compact = false,
   t,
 }: EarthGlobeProps) {
@@ -114,6 +175,9 @@ export default function EarthGlobe({
   const [viewMode, setViewMode] = useState<'globe' | 'horizontal'>('globe');
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [hoveredCountry, setHoveredCountry] = useState<string | null>(null);
+  const [expandedClusterKey, setExpandedClusterKey] = useState<string | null>(null);
+  const [sharingGlobe, setSharingGlobe] = useState(false);
+  const [shareStatus, setShareStatus] = useState('');
 
   const horizCenterLngRef = useRef<number>(0);
   const horizHitTargetsRef = useRef<{ x: number; y: number; index: number }[]>([]);
@@ -135,13 +199,46 @@ export default function EarthGlobe({
   const onSelectMarkerRef = useRef(onSelectMarker);
   const labelNodeRefs = useRef<(HTMLDivElement | null)[]>([]);
 
+  const markerClusters = useMemo(() => {
+    const groups: MarkerCluster[] = [];
+    markers.forEach((marker) => {
+      const cluster = groups.find(
+        (group) =>
+          distanceBetweenCoordinatesKm(group.lat, group.lng, marker.approxLat, marker.approxLng) <=
+          MIN_CONNECTION_DISTANCE_KM,
+      );
+      if (cluster) {
+        cluster.markers.push(marker);
+        const points = cluster.markers.map((item) => ({
+          x: Math.cos((item.approxLat * Math.PI) / 180) * Math.cos((item.approxLng * Math.PI) / 180),
+          y: Math.sin((item.approxLat * Math.PI) / 180),
+          z: Math.cos((item.approxLat * Math.PI) / 180) * Math.sin((item.approxLng * Math.PI) / 180),
+        }));
+        const center = points.reduce(
+          (sum, point) => ({ x: sum.x + point.x, y: sum.y + point.y, z: sum.z + point.z }),
+          { x: 0, y: 0, z: 0 },
+        );
+        cluster.lat = (Math.atan2(center.y, Math.hypot(center.x, center.z)) * 180) / Math.PI;
+        cluster.lng = (Math.atan2(center.z, center.x) * 180) / Math.PI;
+      } else {
+        groups.push({
+          key: marker.uid,
+          lat: marker.approxLat,
+          lng: marker.approxLng,
+          markers: [marker],
+        });
+      }
+    });
+    return groups.filter((group) => group.markers.length > 1);
+  }, [markers]);
+
   const globeLabelSpecs = useMemo(() => {
-    const items: { key: string; lat: number; lng: number; text: string; variant: 'gold' | 'teal' | 'small' | 'locked' }[] = [];
+    const items: GlobeLabelSpec[] = [];
     const pushUnique = (
       lat: number,
       lng: number,
       text: string | undefined,
-      variant: 'gold' | 'teal' | 'small' | 'locked',
+      variant: GlobeLabelSpec['variant'],
       prefix: string,
     ) => {
       if (variant === 'locked') {
@@ -152,7 +249,8 @@ export default function EarthGlobe({
       if (!clean) return;
       const tooClose = items.some(
         (existing) =>
-          Math.abs(existing.lat - lat) < 4 && Math.abs(existing.lng - lng) < 4,
+          distanceBetweenCoordinatesKm(existing.lat, existing.lng, lat, lng) <=
+          MIN_CONNECTION_DISTANCE_KM,
       );
       if (!tooClose) {
         items.push({ key: `${prefix}-${items.length}`, lat, lng, text: clean.slice(0, 28), variant });
@@ -163,18 +261,27 @@ export default function EarthGlobe({
       pushUnique(userMarker.lat, userMarker.lng, userMarker.displayName, 'gold', 'user');
     }
     dualArcs.forEach((arc) => {
-      if (arc.senderLabel) pushUnique(arc.fromLat, arc.fromLng, arc.senderLabel, 'gold', 'arc-s');
+      if (arc.senderLabel) pushUnique(arc.fromLat, arc.fromLng, arc.senderLabel, 'connected', 'arc-s');
       if (arc.recipientLocked) {
         pushUnique(arc.toLat, arc.toLng, 'LOCKED', 'locked', 'arc-lock');
       } else if (arc.recipientShowName && arc.label) {
-        pushUnique(arc.toLat, arc.toLng, arc.label, 'small', 'arc-r');
+        pushUnique(arc.toLat, arc.toLng, arc.label, 'connected', 'arc-r');
       }
+    });
+    markerClusters.forEach((cluster) => {
+      items.push({
+        key: `cluster-${cluster.key}`,
+        lat: cluster.lat,
+        lng: cluster.lng,
+        text: `${cluster.markers.length} dots`,
+        variant: 'cluster',
+      });
     });
     markers.forEach((m) => {
       if (m.publicName) pushUnique(m.approxLat, m.approxLng, m.publicName, 'small', `m-${m.uid}`);
     });
     return items;
-  }, [markers, userMarker, dualArcs]);
+  }, [markers, userMarker, dualArcs, markerClusters]);
 
   const globeLabelSpecsRef = useRef(globeLabelSpecs);
   useEffect(() => {
@@ -339,6 +446,7 @@ export default function EarthGlobe({
         antialias: !isSoftwareGl,
         alpha: true,
         powerPreference: 'high-performance',
+        preserveDrawingBuffer: true,
       });
     } catch {
       setWebglUnavailable(true);
@@ -834,6 +942,7 @@ export default function EarthGlobe({
     const _labelDir = new THREE.Vector3();
     const _camToPoint = new THREE.Vector3();
     const _labelProj = new THREE.Vector3();
+    const labelMeasureContext = document.createElement('canvas').getContext('2d');
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1027,6 +1136,7 @@ export default function EarthGlobe({
       const cw = mountEl.clientWidth || width;
       const ch = mountEl.clientHeight || height;
       earthMesh.getWorldPosition(_labelCenterWorld);
+      const labelCollisionGrid = new Map<string, LabelScreenBounds[]>();
       for (let i = 0; i < lblSpecs.length; i++) {
         const el = labelNodeRefs.current[i];
         if (!el) continue;
@@ -1041,8 +1151,36 @@ export default function EarthGlobe({
           const sx = (_labelProj.x * 0.5 + 0.5) * cw;
           const sy = (-_labelProj.y * 0.5 + 0.5) * ch;
           if (sx >= 16 && sx <= cw - 16 && sy >= 14 && sy <= ch - 14) {
-            el.style.display = 'inline-flex';
-            el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 14).toFixed(1)}px, 0) translate(-50%, -100%)`;
+            const fontSize =
+              spec.variant === 'connected' ? 12 : spec.variant === 'small' ? 8 : 10;
+            const isBold = spec.variant === 'connected' || spec.variant === 'cluster';
+            if (labelMeasureContext) {
+              labelMeasureContext.font = `${isBold ? 700 : 500} ${fontSize}px sans-serif`;
+            }
+            const textWidth =
+              spec.variant === 'locked'
+                ? 12
+                : labelMeasureContext?.measureText(spec.text).width ?? spec.text.length * fontSize * 0.58;
+            const padding = spec.variant === 'cluster' ? 16 : 14;
+            const labelHeight = spec.variant === 'locked' ? 20 : fontSize * 1.25 + 2;
+            const bottom = sy - 14;
+            const bounds = {
+              left: sx - (textWidth + padding) / 2,
+              right: sx + (textWidth + padding) / 2,
+              top: bottom - labelHeight,
+              bottom,
+            };
+            if (overlapsExistingLabel(bounds, labelCollisionGrid)) {
+              el.style.display = 'none';
+            } else {
+              getLabelCollisionCells(bounds).forEach((cell) => {
+                const bucket = labelCollisionGrid.get(cell);
+                if (bucket) bucket.push(bounds);
+                else labelCollisionGrid.set(cell, [bounds]);
+              });
+              el.style.display = 'inline-flex';
+              el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 14).toFixed(1)}px, 0) translate(-50%, -100%)`;
+            }
           } else {
             el.style.display = 'none';
           }
@@ -1134,6 +1272,92 @@ export default function EarthGlobe({
       'radial-gradient(circle at 38% 34%, #128990 0%, #082f68 48%, #051d46 82%, #030712 100%)',
     [],
   );
+
+  const handleShareGlobe = async () => {
+    if (sharingGlobe) return;
+    setSharingGlobe(true);
+    setShareStatus('');
+    try {
+      const source = containerRef.current?.querySelector('canvas');
+      const mount = containerRef.current;
+      if (!source || !mount) throw new Error('The 3D Earth is not ready to share.');
+
+      const exportCanvas = document.createElement('canvas');
+      exportCanvas.width = source.width;
+      exportCanvas.height = source.height;
+      const context = exportCanvas.getContext('2d');
+      if (!context) throw new Error('Could not prepare the Earth image.');
+      context.fillStyle = '#030712';
+      context.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+      context.drawImage(source, 0, 0);
+
+      const bounds = mount.getBoundingClientRect();
+      const scaleX = exportCanvas.width / Math.max(bounds.width, 1);
+      const scaleY = exportCanvas.height / Math.max(bounds.height, 1);
+      globeLabelSpecs.forEach((spec, index) => {
+        const element = labelNodeRefs.current[index];
+        if (!element || element.style.display === 'none') return;
+        const labelBounds = element.getBoundingClientRect();
+        const x = (labelBounds.left - bounds.left) * scaleX;
+        const y = (labelBounds.top - bounds.top) * scaleY;
+        const labelText = spec.text;
+        const fontSize = spec.variant === 'connected' ? 12 : spec.variant === 'small' ? 9 : 10;
+        context.font = `600 ${fontSize * scaleX}px Arial, sans-serif`;
+        const textWidth = context.measureText(labelText).width;
+        const padding = 4 * scaleX;
+        context.fillStyle = 'rgba(2, 6, 23, 0.88)';
+        context.fillRect(
+          x - padding,
+          y - padding,
+          textWidth + padding * 2,
+          fontSize * scaleY + padding * 2,
+        );
+        context.fillStyle =
+          spec.variant === 'gold' || spec.variant === 'connected' || spec.variant === 'cluster'
+            ? '#fef3c7'
+            : '#ccfbf1';
+        context.fillText(labelText, x, y + fontSize * scaleY);
+      });
+
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        exportCanvas.toBlob((result) => {
+          if (result) resolve(result);
+          else reject(new Error('Could not create the Earth image.'));
+        }, 'image/png');
+      });
+      const file = new File([blob], 'wish-together-earth.png', { type: 'image/png' });
+      const url = shareUrl || window.location.href;
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          title: 'WISH TOGETHER 3D Earth',
+          text: 'My connected dots on the 3D Earth.',
+          url,
+          files: [file],
+        });
+        setShareStatus('Earth image and link shared.');
+      } else {
+        const download = document.createElement('a');
+        const imageUrl = URL.createObjectURL(blob);
+        download.href = imageUrl;
+        download.download = file.name;
+        download.click();
+        window.setTimeout(() => URL.revokeObjectURL(imageUrl), 1000);
+        try {
+          await navigator.clipboard.writeText(url);
+          setShareStatus('Earth image downloaded and link copied.');
+        } catch {
+          setShareStatus('Earth image downloaded. Copy the page link to share the live globe.');
+        }
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setShareStatus(error instanceof Error ? error.message : 'Could not share the 3D Earth.');
+    } finally {
+      setSharingGlobe(false);
+    }
+  };
+
+  const expandedCluster = markerClusters.find((cluster) => cluster.key === expandedClusterKey);
 
   return (
     <div className="relative w-full flex flex-col items-center justify-center select-none">
@@ -1227,20 +1451,83 @@ export default function EarthGlobe({
                       labelNodeRefs.current[idx] = el;
                     }}
                     style={{ display: 'none' }}
-                    className={
-                      spec.variant === 'locked'
-                        ? 'absolute top-0 left-0 p-1.5 rounded-full bg-slate-950/92 text-amber-300 border border-amber-400/80 shadow-md items-center justify-center'
-                        : `absolute top-0 left-0 px-1.5 py-0 rounded-sm ${spec.variant === 'small' ? 'text-[8px]' : 'text-[9px]'} font-medium whitespace-nowrap shadow-sm ${
-                            spec.variant === 'gold'
-                              ? 'bg-slate-950/75 text-amber-100'
-                              : 'bg-slate-950/75 text-teal-100'
-                          }`
+                    role={spec.variant === 'cluster' ? 'button' : undefined}
+                    tabIndex={spec.variant === 'cluster' ? 0 : undefined}
+                    aria-label={spec.variant === 'cluster' ? `Expand ${spec.text}` : undefined}
+                    onClick={
+                      spec.variant === 'cluster'
+                        ? () => setExpandedClusterKey(spec.key.replace(/^cluster-/, ''))
+                        : undefined
                     }
+                    onKeyDown={
+                      spec.variant === 'cluster'
+                        ? (event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              setExpandedClusterKey(spec.key.replace(/^cluster-/, ''));
+                            }
+                          }
+                        : undefined
+                    }
+                    className={`absolute top-0 left-0 ${
+                      spec.variant === 'locked'
+                        ? 'p-1.5 rounded-full bg-slate-950/92 text-amber-300 border border-amber-400/80 shadow-md items-center justify-center'
+                        : spec.variant === 'cluster'
+                          ? 'pointer-events-auto px-2 py-1 rounded-full bg-amber-300 text-slate-950 border border-amber-100 shadow-lg text-[10px] font-bold whitespace-nowrap cursor-pointer'
+                          : `px-1.5 py-0 rounded-sm ${
+                              spec.variant === 'small'
+                                    ? 'text-[8px] font-medium'
+                                : spec.variant === 'connected'
+                                      ? 'text-[12px] font-bold border border-amber-300/60'
+                                      : 'text-[9px] font-medium'
+                                } whitespace-nowrap shadow-sm ${
+                              spec.variant === 'gold'
+                                ? 'bg-slate-950/75 text-amber-100'
+                                : spec.variant === 'connected'
+                                  ? 'bg-slate-950/90 text-amber-100'
+                                  : 'bg-slate-950/75 text-teal-100'
+                            }`
+                    }`}
                   >
                     {spec.variant === 'locked' ? <Lock className="w-3 h-3" /> : spec.text}
                   </div>
                 ))}
               </div>
+            )}
+            {expandedCluster && (
+              <section
+                aria-label="Nearby participants"
+                className="pointer-events-auto absolute bottom-2 left-2 right-2 z-30 mx-auto max-w-sm rounded-xl border border-amber-300/40 bg-slate-950/95 p-3 shadow-xl"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-amber-200">
+                    {expandedCluster.markers.length} nearby dots · select a person
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Close nearby dots"
+                    onClick={() => setExpandedClusterKey(null)}
+                    className="rounded p-1 text-slate-300 hover:text-white"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="max-h-28 space-y-1 overflow-y-auto">
+                  {expandedCluster.markers.map((marker) => (
+                    <button
+                      type="button"
+                      key={marker.uid}
+                      onClick={() => {
+                        onSelectMarkerRef.current?.(marker);
+                        setExpandedClusterKey(null);
+                      }}
+                      className="block w-full rounded-lg px-2 py-1.5 text-left text-xs text-slate-200 hover:bg-white/10"
+                    >
+                      {marker.publicName || 'Participant'} · {marker.countryCode}
+                    </button>
+                  ))}
+                </div>
+              </section>
             )}
           </>
         )}
@@ -1283,6 +1570,24 @@ export default function EarthGlobe({
             <span>{t?.viewPaperMap || 'Paper Map View'}</span>
           </button>
         </div>
+
+        {!compact && viewMode === 'globe' && !webglUnavailable && (
+          <div className="flex flex-col items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleShareGlobe()}
+              disabled={sharingGlobe}
+              className="min-h-10 px-3 py-1.5 rounded-xl border border-amber-400/40 bg-amber-400/15 text-xs font-semibold text-amber-100 inline-flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              {sharingGlobe ? 'Preparing…' : 'Share 3D Earth'}
+            </button>
+            {shareStatus && <p role="status" className="text-[11px] text-slate-300">{shareStatus}</p>}
+            <p className="max-w-xs text-center text-[10px] text-slate-500">
+              The live link includes the displayed approximate dot locations and consented names.
+            </p>
+          </div>
+        )}
 
         <p className="w-full text-center text-xs text-slate-400 tracking-wide">
           {viewMode === 'horizontal'

@@ -208,6 +208,7 @@ export default function WishConnectionView({
   const [savedText, setSavedText] = useState('');
   const [invites, setInvites] = useState<WishInvite[]>([]);
   const [incomingInvite, setIncomingInvite] = useState<WishInvite | null>(null);
+  const [showSharedWish, setShowSharedWish] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -278,6 +279,7 @@ export default function WishConnectionView({
   useEffect(() => {
     let active = true;
     setIncomingInvite(null);
+    setShowSharedWish(false);
     setInviteError(null);
     if (!uid || !inviteId) {
       return () => {
@@ -489,7 +491,29 @@ export default function WishConnectionView({
                   {incomingInvite.senderName ? `${incomingInvite.senderName} shared a wish` : 'A friend shared a wish'}
                 </p>
                 <p className="mt-1 text-xs text-slate-400">From {incomingInvite.senderCity}</p>
-                <p className="mt-2 text-base text-white leading-relaxed">{incomingInvite.wishText}</p>
+                {showSharedWish || incomingInvite.senderUid === uid ? (
+                  <p className="mt-2 text-base text-white leading-relaxed">{incomingInvite.wishText}</p>
+                ) : (
+                  <div className="mt-3 p-3 rounded-xl bg-slate-950/75 border border-amber-400/25 space-y-2">
+                    <p className="text-xs text-slate-300">This invite contains a wish. Choose whether to reveal it.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowSharedWish(true)}
+                        className="min-h-9 px-3 rounded-lg bg-amber-300 text-slate-950 text-xs font-bold"
+                      >
+                        Show the wish
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowSharedWish(false)}
+                        className="min-h-9 px-3 rounded-lg bg-slate-800 text-slate-200 text-xs font-semibold"
+                      >
+                        Keep it hidden
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
               {incomingAccepted ? (
                 <div className="space-y-1">

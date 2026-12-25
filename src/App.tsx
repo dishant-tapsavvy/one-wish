@@ -29,6 +29,7 @@ import {
   updateUserPreferredLanguage,
 } from './lib/onewish-service.ts';
 import { getTranslations } from './i18n/translations.ts';
+import { getLocalNewYear2027Timestamp } from './lib/event-time.ts';
 import {
   DEFAULT_COUNTRY_CATALOG,
   LANGUAGE_OPTIONS,
@@ -36,6 +37,7 @@ import {
   type DraftWish,
   type DualArc,
   type DualStarLink,
+  type EarthShare,
   type EarthMarker,
   type GlobalSettings,
   type GlobalStats,
@@ -101,6 +103,38 @@ function parseInitialViralSpot(): ViralSpotContext | null {
   return null;
 }
 
+function parseInitialEarthShare(): EarthShare | null {
+  const raw = new URLSearchParams(window.location.search).get('earth');
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw) as Partial<EarthShare>;
+    const coordinates = [data.fromLat, data.fromLng, data.toLat, data.toLng];
+    if (
+      !coordinates.every((value) => typeof value === 'number' && Number.isFinite(value)) ||
+      data.fromLat! < -90 ||
+      data.fromLat! > 90 ||
+      data.toLat! < -90 ||
+      data.toLat! > 90 ||
+      data.fromLng! < -180 ||
+      data.fromLng! > 180 ||
+      data.toLng! < -180 ||
+      data.toLng! > 180
+    ) {
+      return null;
+    }
+    return {
+      fromLat: data.fromLat!,
+      fromLng: data.fromLng!,
+      toLat: data.toLat!,
+      toLng: data.toLng!,
+      ...(typeof data.fromName === 'string' ? { fromName: data.fromName.slice(0, 40) } : {}),
+      ...(typeof data.toName === 'string' ? { toName: data.toName.slice(0, 40) } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function detectInitialLanguage(): SupportedLang {
   const saved = localStorage.getItem('onewish_lang_manual') as SupportedLang | null;
   if (saved && LANGUAGE_OPTIONS.some((l) => l.code === saved)) return saved;
@@ -124,6 +158,9 @@ function detectInitialLanguage(): SupportedLang {
 function MainApp() {
   const isSimpleWishFlow = false;
   const isInviteFlow = new URLSearchParams(window.location.search).get('invite') !== null;
+  const [sharedEarth] = useState<EarthShare | null>(() => parseInitialEarthShare());
+  const initialDualInviteId =
+    new URLSearchParams(window.location.search).get('dual')?.trim() || null;
   useEffect(() => {
     try {
       if (localStorage.getItem(LOCAL_DATA_RESET_KEY) === '1') return;
@@ -198,6 +235,10 @@ function MainApp() {
   const [viralSpot, setViralSpot] = useState<ViralSpotContext | null>(() =>
     parseInitialViralSpot(),
   );
+  const [incomingDualStatus, setIncomingDualStatus] = useState<
+    'pending' | 'loading' | 'unavailable' | null
+  >(() => (initialDualInviteId ? 'pending' : null));
+  const [dismissedDualInvite, setDismissedDualInvite] = useState(false);
   const [liveCurrentCoords, setLiveCurrentCoords] = useState<{ lat: number; lng: number } | null>(() => {
     try {
       const raw = localStorage.getItem('onewish_live_current_coords');
@@ -281,44 +322,65 @@ function MainApp() {
   // Load incoming Dual Star gift link (?dual=...) if present
   useEffect(() => {
     if (isSimpleWishFlow) return;
-    const params = new URLSearchParams(window.location.search);
-    const dualId = params.get('dual');
+    const dualId = initialDualInviteId;
     if (!dualId) return;
+    if (dismissedDualInvite) return;
 
-    if (!user) return;
-    void fetchDualStarLink(dualId).then((link) => {
-      if (!link) return;
-      setViralSpot({
-        city: link.senderCity,
-        countryCode: link.senderCountryCode,
-        lat: link.senderLat,
-        lng: link.senderLng,
-        ...(link.senderLabel ? { senderName: link.senderLabel } : {}),
-        dualLink: {
-          id: link.id,
-          senderUid: link.senderUid,
-          ...(link.claimedByUid ? { claimedByUid: link.claimedByUid } : {}),
-          recipientSubscriptionPaid: Boolean(link.recipientSubscriptionPaid),
-          ...(link.senderLabel ? { senderLabel: link.senderLabel } : {}),
-          senderCity: link.senderCity,
-          recipientCity: link.recipientCity,
-          recipientLabel: link.recipientLabel,
-          recipientNameConsent: Boolean(link.recipientNameConsent),
-          fromLat: link.senderLat,
-          fromLng: link.senderLng,
-          toLat: link.recipientLat,
-          toLng: link.recipientLng,
-          ...(link.note ? { note: link.note } : {}),
-        },
+    if (!user) {
+      setIncomingDualStatus('pending');
+      return;
+    }
+
+    let active = true;
+    setIncomingDualStatus('loading');
+    void fetchDualStarLink(dualId)
+      .then((link) => {
+        if (!active) return;
+        if (!link) {
+          setIncomingDualStatus('unavailable');
+          return;
+        }
+        setViralSpot({
+          city: link.senderCity,
+          countryCode: link.senderCountryCode,
+          lat: link.senderLat,
+          lng: link.senderLng,
+          ...(link.senderLabel ? { senderName: link.senderLabel } : {}),
+          dualLink: {
+            id: link.id,
+            senderUid: link.senderUid,
+            shareWishWithRecipient: Boolean(link.shareWishWithRecipient),
+            ...(link.claimedByUid ? { claimedByUid: link.claimedByUid } : {}),
+            recipientSubscriptionPaid: Boolean(link.recipientSubscriptionPaid),
+            ...(link.senderLabel ? { senderLabel: link.senderLabel } : {}),
+            senderCity: link.senderCity,
+            recipientCity: link.recipientCity,
+            recipientLabel: link.recipientLabel,
+            recipientNameConsent: Boolean(link.recipientNameConsent),
+            fromLat: link.senderLat,
+            fromLng: link.senderLng,
+            toLat: link.recipientLat,
+            toLng: link.recipientLng,
+            ...(link.note ? { note: link.note } : {}),
+          },
+        });
+        setIncomingDualStatus(null);
+      })
+      .catch((error: unknown) => {
+        console.error('Could not load incoming Dual Star invitation:', error);
+        if (active) setIncomingDualStatus('unavailable');
       });
-    });
-  }, [user, isSimpleWishFlow]);
+    return () => {
+      active = false;
+    };
+  }, [user, isSimpleWishFlow, initialDualInviteId, dismissedDualInvite]);
 
   // Authoritative server UTC time sync + 1s ticker
   useEffect(() => {
     let mounted = true;
     const syncTime = async () => {
-      const timeInfo = await fetchAuthoritativeServerTime();
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const timeInfo = await fetchAuthoritativeServerTime(timeZone);
       if (!mounted) return;
       const offset = timeInfo.serverUtcMs - Date.now();
       setServerOffsetMs(offset);
@@ -340,7 +402,7 @@ function MainApp() {
   }, [serverOffsetMs]);
 
   const celebrationActive = useMemo(() => {
-    const localMidnightMs = new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
+    const localMidnightMs = getLocalNewYear2027Timestamp();
     const targetMs = localMidnightMs;
     return previewCelebration || serverNowMs >= targetMs;
   }, [previewCelebration, serverNowMs]);
@@ -771,6 +833,7 @@ function MainApp() {
                 user={user}
                 stats={stats}
                 settings={settings}
+                sharedEarth={sharedEarth}
                 markers={markers}
                 participant={participant}
                 myWish={myWish}
@@ -781,7 +844,13 @@ function MainApp() {
                 liveCurrentCity={liveCurrentCity}
                 goldenAuraActive={goldenAuraActive}
                 viralSpot={viralSpot}
-                onDismissViralSpot={() => setViralSpot(null)}
+                incomingDualStatus={dismissedDualInvite ? null : incomingDualStatus}
+                onDismissViralSpot={() => {
+                  setViralSpot(null);
+                  setIncomingDualStatus(null);
+                  setDismissedDualInvite(true);
+                }}
+                onSignIn={handleSignIn}
                 onParticipantUpdated={handleParticipantUpdated}
                 selectedCountry={selectedCountry}
                 countryCatalog={countryCatalog}

@@ -266,7 +266,7 @@ service cloud.firestore {
           'id', 'senderUid', 'senderLabel', 'senderCity', 'senderCountryCode', 'senderLat', 'senderLng',
           'recipientLabel', 'recipientNameConsent', 'recipientCity', 'recipientCountryCode', 'recipientLat', 'recipientLng',
           'note', 'transactionId', 'provider', 'claimedByUid',
-          'publicNames', 'publicConnectionId',
+          'publicNames', 'publicConnectionId', 'shareWishWithRecipient',
           'recipientSubscriptionPaid', 'recipientTransactionId', 'recipientProvider',
           'status', 'createdAt'
         ]) &&
@@ -274,6 +274,7 @@ service cloud.firestore {
         (!('publicConnectionId' in data) || isValidId(data.publicConnectionId)) &&
         isValidId(data.senderUid) &&
         (!('senderLabel' in data) || (data.senderLabel is string && data.senderLabel.size() <= 60)) &&
+        (!('shareWishWithRecipient' in data) || data.shareWishWithRecipient is bool) &&
         data.senderCity is string && data.senderCity.size() >= 1 && data.senderCity.size() <= 80 &&
         data.senderCountryCode is string && data.senderCountryCode.matches('^[A-Z]{2}$') &&
         data.senderLat is number && data.senderLat >= -90 && data.senderLat <= 90 &&
@@ -682,21 +683,11 @@ service cloud.firestore {
         incoming().recipientUid == existing().recipientUid &&
         incoming().message == existing().message &&
         incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt', 'blockedByUid']) &&
         isValidIsoDate(incoming().respondedAt) &&
-        (
-          incoming().status == 'declined' ||
-          incoming().status == 'blocked' ||
-          (
-            incoming().status == 'accepted' &&
-            (!('recipientName' in incoming()) ||
-              (incoming().recipientName is string && incoming().recipientName.size() >= 1 && incoming().recipientName.size() <= 32)) &&
-            incoming().recipientCity is string && incoming().recipientCity.size() >= 1 && incoming().recipientCity.size() <= 80 &&
-            incoming().recipientCountryCode is string && incoming().recipientCountryCode.matches('^[A-Z]{2}$') &&
-            incoming().recipientLat is number && incoming().recipientLat >= -90 && incoming().recipientLat <= 90 &&
-            incoming().recipientLng is number && incoming().recipientLng >= -180 && incoming().recipientLng <= 180
-          )
-        ) &&
-        (incoming().status != 'blocked' || incoming().blockedByUid == request.auth.uid);
+        incoming().status in ['declined', 'blocked'] &&
+        (incoming().status != 'blocked' || incoming().blockedByUid == request.auth.uid) &&
+        (incoming().status != 'declined' || !('blockedByUid' in incoming()));
     }
 
     match /wish_invites/{inviteId} {

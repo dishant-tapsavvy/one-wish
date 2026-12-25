@@ -36,6 +36,7 @@ Variables**, not in source code:
 - `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` for Razorpay checkout
 - `PAYMENTS_ENABLED=true` and `VITE_PAYMENTS_ENABLED=true` to enable checkout (payments are disabled by default)
 - `GEMINI_API_KEY` for wish translation
+- `RESEND_API_KEY` and `RESEND_FROM_EMAIL` for verified-account 1 January reminder emails
 
 While payments are disabled, users can sign in with Google to get free access and create connections.
 
@@ -44,6 +45,12 @@ After changing Vercel environment variables, redeploy the project for them to ta
 ## Wish and invite flow
 
 The simplified experience lets guests save a wish locally, then sign in to sync it and create invite links. Both the sender and recipient choose a display name and either allow browser location access or enter a city. City lookup uses OpenStreetMap Nominatim; the invite stores the city and a blurred map point, not exact GPS coordinates. Accepted connections and their names/locations are visible only to the two participants. It uses `simple_wishes` and `wish_invites` and does not read or migrate legacy collections.
+
+Globe labels are deduplicated within 25 km, and the current user is not rendered twice when they also appear in public markers. Stranger connection requests can be accepted only when the two approximate, blurred points are more than 25 km apart; the authenticated server checks this and Firestore rules prevent direct client-side acceptance. Incoming Dual Star links show a sign-in prompt before loading and display an unavailable message if the link cannot be opened.
+
+Nearby globe dots are grouped within 25 km and can be expanded to select a participant. The 3D Earth share action downloads/shares a rendered image and shares a live link; the link includes the displayed approximate dot locations and only names already permitted for globe display. A Dual Star sender can allow a connected recipient to request their wish; the wish is fetched by the server only after the recipient chooses to reveal it.
+
+The Jan 1 email reminder requires a signed-in account with a verified email address. Configure `RESEND_API_KEY` and a verified `RESEND_FROM_EMAIL` sender in hosting environment variables. The email is scheduled through Resend for midnight on Jan 1, 2027, in the device's IANA time zone; the email does not contain the wish text. The countdown and public Listening reveal use that same local midnight.
 
 ## Deploy Firestore rules
 

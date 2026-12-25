@@ -14,6 +14,8 @@ import {
   wishCodeToLookupId,
 } from '../lib/onewish-service.ts';
 import { computeSphericalMidpoint } from '../lib/world-geography.ts';
+import { distanceBetweenCoordinatesKm, MIN_CONNECTION_DISTANCE_KM } from '../lib/geo-distance.ts';
+import { getLocalNewYear2027Timestamp } from '../lib/event-time.ts';
 import {
   DEFAULT_COUNTRY_CATALOG,
   formatCountryPrice,
@@ -21,6 +23,7 @@ import {
   type DraftWish,
   type DualArc,
   type DualStarLink,
+  type EarthShare,
   type ConnectionRequest,
   type EarthMarker,
   type GlobalSettings,
@@ -47,7 +50,9 @@ interface HomeViewProps {
   liveCurrentCity: string;
   goldenAuraActive: boolean;
   viralSpot: ViralSpotContext | null;
+  incomingDualStatus: 'pending' | 'loading' | 'unavailable' | null;
   onDismissViralSpot: () => void;
+  onSignIn: () => void;
   onParticipantUpdated: (p: Participant) => void;
   selectedCountry: CountryConfig;
   countryCatalog: CountryConfig[];
@@ -62,6 +67,7 @@ interface HomeViewProps {
   onNavigate: (tab: NavTab) => void;
   onOpenLegal: (section: 'privacy' | 'terms' | 'refund' | 'contact') => void;
   t: TranslationBundle;
+  sharedEarth: EarthShare | null;
 }
 
 const WORLD_CLOCK_CITIES = [
@@ -89,7 +95,9 @@ export default function HomeView({
   liveCurrentCity,
   goldenAuraActive,
   viralSpot,
+  incomingDualStatus,
   onDismissViralSpot,
+  onSignIn,
   onParticipantUpdated,
   selectedCountry,
   countryCatalog,
@@ -104,6 +112,7 @@ export default function HomeView({
   onNavigate,
   onOpenLegal,
   t,
+  sharedEarth,
 }: HomeViewProps) {
   const [showWorldClocks, setShowWorldClocks] = useState(false);
   const [selectedBeaconNotice, setSelectedBeaconNotice] = useState<string | null>(null);
@@ -130,7 +139,7 @@ export default function HomeView({
   }, [user]);
 
   const eventTargetMs = useMemo(() => {
-    return new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
+    return getLocalNewYear2027Timestamp();
   }, []);
 
   const countdown = useMemo(() => {
@@ -171,7 +180,6 @@ export default function HomeView({
         })),
     [connectionRequests, user?.uid],
   );
-  const globeArcs = useMemo(() => [...dualArcs, ...requestArcs], [dualArcs, requestArcs]);
   const unlockedDualLinks = useMemo(
     () =>
       dualLinks.filter(
@@ -266,8 +274,31 @@ export default function HomeView({
     selectedCountry.lat,
     selectedCountry.lng,
   ]);
+  const globeMarkers = useMemo(
+    () => sharedEarth ? [] : markers.filter((marker) => marker.uid !== user?.uid),
+    [markers, user?.uid, sharedEarth],
+  );
 
+  const globeUserMarker = useMemo(
+    () =>
+      sharedEarth
+        ? {
+            lat: sharedEarth.fromLat,
+            lng: sharedEarth.fromLng,
+            ...(sharedEarth.fromName ? { displayName: sharedEarth.fromName } : {}),
+          }
+        : userBeacon,
+    [sharedEarth, userBeacon],
+  );
   const focusCoords = useMemo(() => {
+    if (sharedEarth) {
+      return computeSphericalMidpoint(
+        sharedEarth.fromLat,
+        sharedEarth.fromLng,
+        sharedEarth.toLat,
+        sharedEarth.toLng,
+      );
+    }
     if (viralSpot?.dualLink && incomingDualUnlocked) {
       return computeSphericalMidpoint(
         viralSpot.dualLink.fromLat,
@@ -288,7 +319,7 @@ export default function HomeView({
       );
     }
     return null;
-  }, [viralSpot, incomingDualUnlocked, dualArcs]);
+  }, [viralSpot, incomingDualUnlocked, dualArcs, sharedEarth]);
 
   const handleSendConnectionRequest = async () => {
     if (!user || !selectedBeacon) return;
@@ -301,7 +332,15 @@ export default function HomeView({
     try {
       const rawLat = liveCurrentCoords?.lat ?? participant?.approxLat ?? draftWish?.approxLat ?? selectedCountry.lat;
       const rawLng = liveCurrentCoords?.lng ?? participant?.approxLng ?? draftWish?.approxLng ?? selectedCountry.lng;
-      const location = blurCoordinates(rawLat, rawLng);
+      const alreadyApproximate =
+        !liveCurrentCoords &&
+        ((typeof participant?.approxLat === 'number' &&
+          typeof participant.approxLng === 'number') ||
+          (typeof draftWish?.approxLat === 'number' &&
+            typeof draftWish.approxLng === 'number'));
+      const location = alreadyApproximate
+        ? { approxLat: rawLat, approxLng: rawLng }
+        : blurCoordinates(rawLat, rawLng);
       const senderName = participant?.nameOnGlobeConsent
         ? (participant.publicDotName || user.displayName?.split(' ')[0])
         : undefined;
@@ -334,7 +373,15 @@ export default function HomeView({
     try {
       const rawLat = liveCurrentCoords?.lat ?? participant?.approxLat ?? draftWish?.approxLat ?? selectedCountry.lat;
       const rawLng = liveCurrentCoords?.lng ?? participant?.approxLng ?? draftWish?.approxLng ?? selectedCountry.lng;
-      const location = blurCoordinates(rawLat, rawLng);
+      const alreadyApproximate =
+        !liveCurrentCoords &&
+        ((typeof participant?.approxLat === 'number' &&
+          typeof participant.approxLng === 'number') ||
+          (typeof draftWish?.approxLat === 'number' &&
+            typeof draftWish.approxLng === 'number'));
+      const location = alreadyApproximate
+        ? { approxLat: rawLat, approxLng: rawLng }
+        : blurCoordinates(rawLat, rawLng);
       await respondToConnectionRequest({
         requestId: request.id,
         uid: user.uid,
@@ -396,6 +443,49 @@ export default function HomeView({
     if (ref) url.searchParams.set('ref', wishCodeToLookupId(ref));
     return url.toString();
   }, [draftWish, participant, selectedCountry, wishCode, freeReferralCode]);
+
+  const globeArcs = useMemo<DualArc[]>(
+    () => sharedEarth
+      ? [{
+          fromLat: sharedEarth.fromLat,
+          fromLng: sharedEarth.fromLng,
+          toLat: sharedEarth.toLat,
+          toLng: sharedEarth.toLng,
+          ...(sharedEarth.fromName ? { senderLabel: sharedEarth.fromName } : {}),
+          ...(sharedEarth.toName ? { label: sharedEarth.toName, recipientShowName: true } : {}),
+        }]
+      : [...dualArcs, ...requestArcs],
+    [sharedEarth, dualArcs, requestArcs],
+  );
+  const earthShareUrl = useMemo(() => {
+    if (sharedEarth) return window.location.href;
+    if (!userBeacon) return personalShareUrl;
+    const arc = globeArcs.find((item) =>
+      distanceBetweenCoordinatesKm(userBeacon.lat, userBeacon.lng, item.fromLat, item.fromLng) <=
+        MIN_CONNECTION_DISTANCE_KM ||
+      distanceBetweenCoordinatesKm(userBeacon.lat, userBeacon.lng, item.toLat, item.toLng) <=
+        MIN_CONNECTION_DISTANCE_KM,
+    );
+    if (!arc) return personalShareUrl;
+    const userAtFrom =
+      distanceBetweenCoordinatesKm(userBeacon.lat, userBeacon.lng, arc.fromLat, arc.fromLng) <=
+      MIN_CONNECTION_DISTANCE_KM;
+    const fromName = userAtFrom ? userBeacon.displayName : arc.senderLabel;
+    const toName = userAtFrom
+      ? arc.recipientShowName ? arc.label : undefined
+      : userBeacon.displayName;
+    const share: EarthShare = {
+      fromLat: arc.fromLat,
+      fromLng: arc.fromLng,
+      toLat: arc.toLat,
+      toLng: arc.toLng,
+      ...(fromName ? { fromName } : {}),
+      ...(toName ? { toName } : {}),
+    };
+    const url = new URL(window.location.origin);
+    url.searchParams.set('earth', JSON.stringify(share));
+    return url.toString();
+  }, [sharedEarth, userBeacon, globeArcs, personalShareUrl]);
 
   const whatsappHref = useMemo(() => {
     const message = `${t.whatsappSharePrompt} ${personalShareUrl}`;
@@ -507,7 +597,7 @@ export default function HomeView({
       )}
 
       {/* Step 3 Curiosity & FOMO Trigger / Mutual Dual Star Subscription Gate */}
-      {viralSpot && (
+      {(viralSpot || incomingDualStatus) && (
         <div className="w-full max-w-2xl mt-4 p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-amber-500/15 via-slate-900/90 to-emerald-500/15 border border-amber-400/45 text-left relative">
           <button
             type="button"
@@ -518,58 +608,100 @@ export default function HomeView({
             <X className="w-4 h-4" />
           </button>
           <div className="flex items-start gap-3 pr-6">
-            {viralSpot.dualLink && !incomingDualUnlocked ? (
+            {(incomingDualStatus || (viralSpot?.dualLink && !incomingDualUnlocked)) ? (
               <Lock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
             ) : (
               <MapPin className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
             )}
             <div className="flex-1">
               <p className="font-display text-sm sm:text-base font-bold text-white">
-                {viralSpot.dualLink
-                  ? incomingDualUnlocked
-                    ? t.dualBannerConnected
-                        .replace('{from}', viralSpot.dualLink.senderCity)
-                        .replace('{to}', viralSpot.dualLink.recipientCity)
-                        .replace('{name}', viralSpot.dualLink.recipientLabel)
-                    : t.incomingDualGateTitle
-                        .replace(
-                          '{from}',
-                          viralSpot.dualLink.senderLabel || viralSpot.dualLink.senderCity,
-                        )
-                        .replace('{city}', viralSpot.dualLink.senderCity)
-                  : t.someoneInCitySentWish.replace('{city}', viralSpot.city)}
+                {incomingDualStatus ? (
+                  incomingDualStatus === 'unavailable'
+                    ? 'This connection invitation is unavailable'
+                    : 'A friend sent you a connection invitation'
+                ) : viralSpot?.dualLink ? (
+                  incomingDualUnlocked ? (
+                    t.dualBannerConnected
+                      .replace('{from}', viralSpot.dualLink.senderCity)
+                      .replace('{to}', viralSpot.dualLink.recipientCity)
+                      .replace('{name}', viralSpot.dualLink.recipientLabel)
+                  ) : (
+                    t.incomingDualGateTitle
+                      .replace(
+                        '{from}',
+                        viralSpot.dualLink.senderLabel || viralSpot.dualLink.senderCity,
+                      )
+                      .replace('{city}', viralSpot.dualLink.senderCity)
+                  )
+                ) : viralSpot ? (
+                  t.someoneInCitySentWish.replace('{city}', viralSpot.city)
+                ) : null}
               </p>
 
-              {viralSpot.dualLink && !incomingDualUnlocked && (
+              {incomingDualStatus === 'unavailable' ? (
+                <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
+                  Ask your friend to share a new invitation link.
+                </p>
+              ) : incomingDualStatus === 'pending' ? (
+                <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
+                  {user
+                    ? 'Opening your invitation…'
+                    : 'Sign in to open and accept this connection.'}
+                </p>
+              ) : incomingDualStatus === 'loading' ? (
+                <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
+                  Opening your invitation…
+                </p>
+              ) : viralSpot?.dualLink && !incomingDualUnlocked ? (
                 <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
                   {PAYMENTS_TEMPORARILY_DISABLED
                     ? 'Sign in to connect this line for free.'
                     : t.incomingDualGateDesc.replace('{price}', formatCountryPrice(selectedCountry))}
                 </p>
-              )}
+              ) : null}
 
-              {viralSpot.dualLink?.note && incomingDualUnlocked && (
+              {viralSpot?.dualLink?.note && incomingDualUnlocked && (
                 <p className="mt-1 text-xs text-amber-200 italic">“{viralSpot.dualLink.note}”</p>
               )}
 
               <div className="mt-3 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('one-wish')}
-                  className="gold-cta-btn min-h-10 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
-                >
-                  {viralSpot.dualLink
-                    ? incomingDualUnlocked
-                      ? t.addMatchingWish
-                      : PAYMENTS_TEMPORARILY_DISABLED
-                        ? 'Sign in to connect for free'
-                        : t.activateDualStarBtn
-                    : t.lightUpCityNow}
-                </button>
-                {viralSpot.wishNumber && !viralSpot.dualLink && (
-                  <span className="font-mono-num text-xs text-emerald-300">
-                    {t.canvasWishWord} #{viralSpot.wishNumber.toLocaleString()} · {viralSpot.city}
-                  </span>
+                {incomingDualStatus === 'pending' && !user ? (
+                  <button
+                    type="button"
+                    onClick={onSignIn}
+                    className="gold-cta-btn min-h-10 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    Sign in to accept
+                  </button>
+                ) : incomingDualStatus === 'pending' || incomingDualStatus === 'loading' ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="gold-cta-btn min-h-10 px-4 py-2 rounded-xl text-xs font-bold opacity-70"
+                  >
+                    Opening invitation…
+                  </button>
+                ) : incomingDualStatus === 'unavailable' ? null : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('one-wish')}
+                      className="gold-cta-btn min-h-10 px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      {viralSpot?.dualLink
+                        ? incomingDualUnlocked
+                          ? t.addMatchingWish
+                          : PAYMENTS_TEMPORARILY_DISABLED
+                            ? 'Sign in to connect for free'
+                            : t.activateDualStarBtn
+                        : t.lightUpCityNow}
+                    </button>
+                    {viralSpot?.wishNumber && !viralSpot.dualLink && (
+                      <span className="font-mono-num text-xs text-emerald-300">
+                        {t.canvasWishWord} #{viralSpot.wishNumber.toLocaleString()} · {viralSpot.city}
+                      </span>
+                    )}
+                  </>
                 )}
                 {requestError && <p role="alert" className="text-xs text-rose-300">{requestError}</p>}
               </div>
@@ -581,9 +713,10 @@ export default function HomeView({
       {/* 6 & 7. Large Floating 3D Earth + Real Glowing Participant Lights + Dual Star Arcs */}
       <div className="w-full mt-2 sm:mt-4">
         <EarthGlobe
-          markers={markers}
-          userMarker={userBeacon}
+          markers={globeMarkers}
+          userMarker={globeUserMarker}
           dualArcs={globeArcs}
+          shareUrl={earthShareUrl}
           goldenAuraActive={goldenAuraActive}
           focusSpot={focusCoords}
           wishLaunchCount={wishLaunchCount}

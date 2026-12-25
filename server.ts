@@ -3,11 +3,17 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import dotenv from 'dotenv';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getFirestore } from 'firebase-admin/firestore';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import firebaseConfig from './firebase-applet-config.json' with { type: 'json' };
+import {
+  distanceBetweenCoordinatesKm,
+  MIN_CONNECTION_DISTANCE_KM,
+} from './src/lib/geo-distance.ts';
+import { getNewYear2027TimestampForTimeZone } from './src/lib/event-time.ts';
 
 dotenv.config();
 
@@ -22,6 +28,7 @@ const adminApp = getApps().length
       projectId: firebaseConfig.projectId,
     });
 const adminAuth = getAuth(adminApp);
+const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const PAYMENT_SIGNING_KEY =
   process.env.PAYMENT_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
@@ -53,6 +60,15 @@ function rateLimit(maxPerMinute: number) {
 
 interface AuthenticatedRequest extends Request {
   user?: DecodedIdToken;
+}
+
+class ApiError extends Error {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 async function requireFirebaseAuth(
@@ -111,17 +127,286 @@ async function createApp(): Promise<ReturnType<typeof express>> {
     });
   });
 
-  app.get('/api/time', (_req, res) => {
+  app.get('/api/time', (req, res) => {
     const nowMs = Date.now();
-    const targetMs = Date.parse(EVENT_TIMESTAMP_UTC);
+    const requestedZone = typeof req.query.timeZone === 'string' ? req.query.timeZone : '';
+    let targetMs = Date.parse(EVENT_TIMESTAMP_UTC);
+    if (requestedZone) {
+      try {
+        targetMs = getNewYear2027TimestampForTimeZone(requestedZone);
+      } catch {
+        res.status(400).json({ error: 'Choose a valid local time zone.' });
+        return;
+      }
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       serverUtcMs: nowMs,
       serverUtcIso: new Date(nowMs).toISOString(),
-      eventTimestampUtc: EVENT_TIMESTAMP_UTC,
+      eventTimestampUtc: new Date(targetMs).toISOString(),
       eventReached: nowMs >= targetMs,
     });
   });
+
+  app.post(
+    '/api/reminders/schedule',
+    rateLimit(3),
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const email = req.user?.email?.trim().toLowerCase();
+      const timeZone = typeof req.body?.timeZone === 'string' ? req.body.timeZone.trim() : '';
+      if (!email || req.user?.email_verified !== true) {
+        res.status(403).json({ error: 'Verify your account email before scheduling a reminder.' });
+        return;
+      }
+      if (!timeZone || timeZone.length > 100) {
+        res.status(400).json({ error: 'Choose a valid local time zone.' });
+        return;
+      }
+
+      const apiKey = process.env.RESEND_API_KEY?.trim();
+      const from = process.env.RESEND_FROM_EMAIL?.trim();
+      if (!apiKey || !from) {
+        res.status(503).json({
+          error: 'Email reminders are not configured yet. Please try again later.',
+        });
+        return;
+      }
+
+      let scheduledAt: string;
+      try {
+        scheduledAt = new Date(getNewYear2027TimestampForTimeZone(timeZone)).toISOString();
+      } catch {
+        res.status(400).json({ error: 'Choose a valid local time zone.' });
+        return;
+      }
+      if (Date.parse(scheduledAt) <= Date.now()) {
+        res.status(409).json({ error: 'The 1 January 2027 reminder time has already passed.' });
+        return;
+      }
+
+      const uid = req.user!.uid;
+      const reminderRef = adminDb.collection('wish_reminders').doc(`${uid}_2027`);
+      const now = new Date().toISOString();
+      try {
+        const reservation = await adminDb.runTransaction(async (transaction) => {
+          const current = await transaction.get(reminderRef);
+          if (current.exists && current.data()?.status === 'scheduled') {
+            return { alreadyScheduled: true };
+          }
+          if (current.exists && current.data()?.status === 'scheduling') {
+            const startedAt = Date.parse(String(current.data()?.updatedAt || ''));
+            if (Number.isFinite(startedAt) && Date.now() - startedAt < 5 * 60_000) {
+              throw new ApiError(409, 'Your reminder is already being scheduled.');
+            }
+          }
+          transaction.set(reminderRef, {
+            uid,
+            email,
+            timeZone,
+            scheduledAt,
+            status: 'scheduling',
+            updatedAt: now,
+          });
+          return { alreadyScheduled: false };
+        });
+
+        if (reservation.alreadyScheduled) {
+          res.json({ scheduled: true, alreadyScheduled: true });
+          return;
+        }
+
+        const providerResponse = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json',
+            'Idempotency-Key': `wish-reminder-2027-${uid}`,
+          },
+          body: JSON.stringify({
+            from,
+            to: [email],
+            subject: 'Your 2027 wish moment is here',
+            text: 'It is 1 January 2027 in your local time zone. Open WISH TOGETHER to see your wish.',
+            html: '<p>It is 1 January 2027 in your local time zone.</p><p>Open WISH TOGETHER to see your wish.</p>',
+            scheduled_at: scheduledAt,
+          }),
+        });
+
+        if (!providerResponse.ok) {
+          await reminderRef.update({ status: 'failed', updatedAt: new Date().toISOString() });
+          console.error('Resend could not schedule a wish reminder:', providerResponse.status);
+          res.status(502).json({ error: 'The email provider could not schedule your reminder.' });
+          return;
+        }
+
+        const providerResult = (await providerResponse.json()) as { id?: unknown };
+        await reminderRef.update({
+          status: 'scheduled',
+          providerMessageId: typeof providerResult.id === 'string' ? providerResult.id : null,
+          updatedAt: new Date().toISOString(),
+        });
+        res.json({ scheduled: true, scheduledAt });
+      } catch (error) {
+        if (error instanceof ApiError) {
+          res.status(error.statusCode).json({ error: error.message });
+          return;
+        }
+        console.error('Could not schedule a wish reminder:', error);
+        res.status(500).json({ error: 'Could not schedule your reminder. Please try again.' });
+      }
+    },
+  );
+
+  app.post(
+    '/api/dual-star/reveal-wish',
+    rateLimit(10),
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res) => {
+      const linkId = typeof req.body?.linkId === 'string' ? req.body.linkId.trim() : '';
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(linkId)) {
+        res.status(400).json({ error: 'Invalid connection link.' });
+        return;
+      }
+
+      try {
+        const linkSnapshot = await adminDb.collection('dual_stars').doc(linkId).get();
+        if (!linkSnapshot.exists) {
+          res.status(404).json({ error: 'This connection link is no longer available.' });
+          return;
+        }
+        const link = linkSnapshot.data()!;
+        if (link.claimedByUid !== req.user!.uid) {
+          res.status(403).json({ error: 'Only the connected recipient can view this wish.' });
+          return;
+        }
+        if (link.shareWishWithRecipient !== true) {
+          res.status(403).json({ error: 'The sender has not enabled wish sharing for this link.' });
+          return;
+        }
+
+        const wishSnapshot = await adminDb.collection('wishes').doc(link.senderUid).get();
+        const wishText = wishSnapshot.data()?.text;
+        if (!wishSnapshot.exists || typeof wishText !== 'string' || !wishText.trim()) {
+          res.status(404).json({ error: 'The sender has no saved wish to reveal.' });
+          return;
+        }
+        res.json({ wishText });
+      } catch (error) {
+        console.error('Could not reveal a Dual Star wish:', error);
+        res.status(500).json({ error: 'Could not load the shared wish. Please try again.' });
+      }
+    },
+  );
+
+  app.post(
+      '/api/connection-requests/respond',
+      rateLimit(30),
+      requireFirebaseAuth,
+      async (req: AuthenticatedRequest, res) => {
+        const { requestId, action } = req.body || {};
+        if (
+          typeof requestId !== 'string' ||
+          !/^[A-Za-z0-9_-]{1,256}$/.test(requestId) ||
+          !['accepted', 'declined', 'blocked'].includes(action)
+        ) {
+          res.status(400).json({ error: 'Invalid connection response.' });
+          return;
+        }
+
+        const accepted = action === 'accepted';
+        const recipientLat = req.body.recipientLat;
+        const recipientLng = req.body.recipientLng;
+        const recipientCity =
+          typeof req.body.recipientCity === 'string' ? req.body.recipientCity.trim() : '';
+        const recipientCountryCode =
+          typeof req.body.recipientCountryCode === 'string'
+            ? req.body.recipientCountryCode.toUpperCase()
+            : '';
+        const recipientName =
+          typeof req.body.recipientName === 'string' ? req.body.recipientName.trim().slice(0, 32) : '';
+
+        if (
+          accepted &&
+          (
+            !Number.isFinite(recipientLat) ||
+            recipientLat < -90 ||
+            recipientLat > 90 ||
+            !Number.isFinite(recipientLng) ||
+            recipientLng < -180 ||
+            recipientLng > 180 ||
+            !recipientCity ||
+            recipientCity.length > 80 ||
+            !/^[A-Z]{2}$/.test(recipientCountryCode) ||
+            (req.body.recipientName !== undefined && typeof req.body.recipientName !== 'string')
+          )
+        ) {
+          res.status(400).json({ error: 'Valid name and location details are required to accept.' });
+          return;
+        }
+
+        try {
+          const requestRef = adminDb.collection('connection_requests').doc(requestId);
+          const updatedRequest = await adminDb.runTransaction(async (transaction) => {
+            const snapshot = await transaction.get(requestRef);
+            if (!snapshot.exists) throw new ApiError(404, 'This connection request no longer exists.');
+            const existing = snapshot.data()!;
+            if (existing.recipientUid !== req.user!.uid) {
+              throw new ApiError(403, 'Only the recipient can respond.');
+            }
+            if (existing.status !== 'pending') {
+              throw new ApiError(409, 'This request has already been answered.');
+            }
+
+            const now = new Date().toISOString();
+            const update: Record<string, unknown> = {
+              status: action,
+              respondedAt: now,
+            };
+            if (accepted) {
+              const senderLat = existing.senderLat;
+              const senderLng = existing.senderLng;
+              const roundedRecipientLat = Number(recipientLat.toFixed(2));
+              const roundedRecipientLng = Number(recipientLng.toFixed(2));
+              if (!Number.isFinite(senderLat) || !Number.isFinite(senderLng)) {
+                throw new ApiError(409, 'This request does not have a usable location.');
+              }
+              if (
+                distanceBetweenCoordinatesKm(
+                  senderLat,
+                  senderLng,
+                  roundedRecipientLat,
+                  roundedRecipientLng,
+                ) <= MIN_CONNECTION_DISTANCE_KM
+              ) {
+                throw new ApiError(
+                  409,
+                  `You can only accept connection requests from people more than ${MIN_CONNECTION_DISTANCE_KM} km away.`,
+                );
+              }
+              Object.assign(update, {
+                ...(recipientName ? { recipientName } : {}),
+                recipientCity,
+                recipientCountryCode,
+                recipientLat: roundedRecipientLat,
+                recipientLng: roundedRecipientLng,
+              });
+            }
+            if (action === 'blocked') update.blockedByUid = req.user!.uid;
+            transaction.update(requestRef, update);
+            return { ...existing, ...update } as Record<string, unknown>;
+          });
+          res.json({ request: updatedRequest });
+        } catch (error) {
+          if (error instanceof ApiError) {
+            res.status(error.statusCode).json({ error: error.message });
+            return;
+          }
+          console.error('Could not respond to connection request:', error);
+          res.status(500).json({ error: 'Could not update the connection request.' });
+        }
+      },
+  );
 
   app.get('/api/geo', (req, res) => {
     const headerCountry =
