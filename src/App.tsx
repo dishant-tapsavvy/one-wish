@@ -122,7 +122,8 @@ function detectInitialLanguage(): SupportedLang {
 }
 
 function MainApp() {
-  const isSimpleWishFlow = true;
+  const isSimpleWishFlow = false;
+  const isInviteFlow = new URLSearchParams(window.location.search).get('invite') !== null;
   useEffect(() => {
     try {
       if (localStorage.getItem(LOCAL_DATA_RESET_KEY) === '1') return;
@@ -339,9 +340,10 @@ function MainApp() {
   }, [serverOffsetMs]);
 
   const celebrationActive = useMemo(() => {
-    const targetMs = Date.parse(settings.eventTimestampUtc || '2027-01-01T00:00:00.000Z');
+    const localMidnightMs = new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
+    const targetMs = localMidnightMs;
     return previewCelebration || serverNowMs >= targetMs;
-  }, [previewCelebration, serverNowMs, settings.eventTimestampUtc]);
+  }, [previewCelebration, serverNowMs]);
 
   // Initial public data load
   const refreshPublicData = useCallback(async () => {
@@ -733,7 +735,7 @@ function MainApp() {
         onSignOut={handleSignOut}
         onOpenSettings={() => setModalTab('settings')}
         onNavigate={setActiveTab}
-        simpleMode={isSimpleWishFlow}
+        simpleMode={isSimpleWishFlow || isInviteFlow}
         t={t}
       />
 
@@ -757,7 +759,7 @@ function MainApp() {
           <div className="min-h-[60vh] flex items-center justify-center">
             <p className="font-display text-sm tracking-[0.2em] text-amber-300">WISH TOGETHER</p>
           </div>
-        ) : isSimpleWishFlow ? (
+        ) : isSimpleWishFlow || isInviteFlow ? (
           <WishConnectionView
             user={user}
             onSignIn={() => void handleSignIn()}
@@ -776,6 +778,7 @@ function MainApp() {
                 dualLinks={dualLinks}
                 dualArcs={dualArcs}
                 liveCurrentCoords={liveCurrentCoords}
+                liveCurrentCity={liveCurrentCity}
                 goldenAuraActive={goldenAuraActive}
                 viralSpot={viralSpot}
                 onDismissViralSpot={() => setViralSpot(null)}
@@ -827,6 +830,7 @@ function MainApp() {
                 gatewayStatus={gatewayStatus}
                 language={language}
                 celebrationActive={celebrationActive}
+                serverNowMs={serverNowMs}
                 onSignIn={handleSignIn}
                 onParticipantUpdated={handleParticipantUpdated}
                 onWishUpdated={handleWishUpdated}
@@ -897,9 +901,9 @@ function MainApp() {
         )}
       </main>
 
-      {!isSimpleWishFlow && <BottomNav activeTab={activeTab} onSelect={setActiveTab} t={t} />}
+      {!isSimpleWishFlow && !isInviteFlow && <BottomNav activeTab={activeTab} onSelect={setActiveTab} t={t} />}
 
-      {!isSimpleWishFlow && (
+      {!isSimpleWishFlow && !isInviteFlow && (
         <LegalAndSettingsModal
           activeTab={modalTab}
           onClose={() => setModalTab(null)}

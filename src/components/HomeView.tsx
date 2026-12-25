@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Clock, ExternalLink, Globe, Lock, MapPin, Share2, Sparkles, X } from 'lucide-react';
 import EarthGlobe from './EarthGlobe.tsx';
@@ -6,6 +6,10 @@ import AnimatedCounter from './AnimatedCounter.tsx';
 import {
   DEFAULT_GLOBAL_SETTINGS,
   PAYMENTS_TEMPORARILY_DISABLED,
+  blurCoordinates,
+  createConnectionRequest,
+  respondToConnectionRequest,
+  subscribeToConnectionRequests,
   updateDotNameConsent,
   wishCodeToLookupId,
 } from '../lib/onewish-service.ts';
@@ -17,6 +21,7 @@ import {
   type DraftWish,
   type DualArc,
   type DualStarLink,
+  type ConnectionRequest,
   type EarthMarker,
   type GlobalSettings,
   type GlobalStats,
@@ -39,6 +44,7 @@ interface HomeViewProps {
   dualLinks: DualStarLink[];
   dualArcs: DualArc[];
   liveCurrentCoords: { lat: number; lng: number } | null;
+  liveCurrentCity: string;
   goldenAuraActive: boolean;
   viralSpot: ViralSpotContext | null;
   onDismissViralSpot: () => void;
@@ -59,7 +65,7 @@ interface HomeViewProps {
 }
 
 const WORLD_CLOCK_CITIES = [
-  { label: 'UTC (Global Release)', tz: 'UTC' },
+  { label: 'Local Midnight', tz: 'UTC' },
   { label: 'New Delhi (IST)', tz: 'Asia/Kolkata' },
   { label: 'London (GMT)', tz: 'Europe/London' },
   { label: 'New York (EST)', tz: 'America/New_York' },
@@ -68,18 +74,6 @@ const WORLD_CLOCK_CITIES = [
   { label: 'Sydney (AEDT)', tz: 'Australia/Sydney' },
   { label: 'São Paulo (BRT)', tz: 'America/Sao_Paulo' },
 ];
-
-function formatInZone(utcIso: string, timeZone: string): string {
-  try {
-    return new Intl.DateTimeFormat(undefined, {
-      timeZone,
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(new Date(utcIso));
-  } catch {
-    return utcIso;
-  }
-}
 
 export default function HomeView({
   user,
@@ -92,6 +86,7 @@ export default function HomeView({
   dualLinks,
   dualArcs,
   liveCurrentCoords,
+  liveCurrentCity,
   goldenAuraActive,
   viralSpot,
   onDismissViralSpot,
@@ -112,14 +107,31 @@ export default function HomeView({
 }: HomeViewProps) {
   const [showWorldClocks, setShowWorldClocks] = useState(false);
   const [selectedBeaconNotice, setSelectedBeaconNotice] = useState<string | null>(null);
+  const [selectedBeacon, setSelectedBeacon] = useState<EarthMarker | null>(null);
+  const [connectionRequests, setConnectionRequests] = useState<ConnectionRequest[]>([]);
+  const [requestMessage, setRequestMessage] = useState('');
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [recipientName, setRecipientName] = useState('');
   const [shareCopied, setShareCopied] = useState(false);
   const [dismissedNameBanner, setDismissedNameBanner] = useState(false);
   const [savingHomeName, setSavingHomeName] = useState(false);
 
+  useEffect(() => {
+    if (!user) {
+      setConnectionRequests([]);
+      return undefined;
+    }
+    return subscribeToConnectionRequests(
+      user.uid,
+      setConnectionRequests,
+      (error) => setRequestError(error.message),
+    );
+  }, [user]);
+
   const eventTargetMs = useMemo(() => {
-    const parsed = Date.parse(settings.eventTimestampUtc);
-    return Number.isNaN(parsed) ? Date.parse('2027-01-01T00:00:00.000Z') : parsed;
-  }, [settings.eventTimestampUtc]);
+    return new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
+  }, []);
 
   const countdown = useMemo(() => {
     const diff = Math.max(0, eventTargetMs - serverNowMs);
@@ -132,6 +144,34 @@ export default function HomeView({
   }, [eventTargetMs, serverNowMs]);
 
   const isCelebration = celebrationActive || countdown.reached;
+  const incomingRequests = useMemo(
+    () => connectionRequests.filter((request) => request.recipientUid === user?.uid),
+    [connectionRequests, user?.uid],
+  );
+  const sentRequests = useMemo(
+    () => connectionRequests.filter((request) => request.senderUid === user?.uid),
+    [connectionRequests, user?.uid],
+  );
+  const requestArcs = useMemo<DualArc[]>(
+    () =>
+      connectionRequests
+        .filter((request) =>
+          request.status === 'accepted' &&
+          request.recipientLat !== undefined &&
+          request.recipientLng !== undefined &&
+          (request.senderUid === user?.uid || request.recipientUid === user?.uid),
+        )
+        .map((request) => ({
+          fromLat: request.senderLat,
+          fromLng: request.senderLng,
+          toLat: request.recipientLat!,
+          toLng: request.recipientLng!,
+          ...(request.senderName ? { senderLabel: request.senderName } : {}),
+          ...(request.recipientName ? { label: request.recipientName, recipientShowName: true } : {}),
+        })),
+    [connectionRequests, user?.uid],
+  );
+  const globeArcs = useMemo(() => [...dualArcs, ...requestArcs], [dualArcs, requestArcs]);
   const unlockedDualLinks = useMemo(
     () =>
       dualLinks.filter(
@@ -249,6 +289,73 @@ export default function HomeView({
     }
     return null;
   }, [viralSpot, incomingDualUnlocked, dualArcs]);
+
+  const handleSendConnectionRequest = async () => {
+    if (!user || !selectedBeacon) return;
+    if (selectedBeacon.uid === user.uid) {
+      setRequestError('You cannot connect to your own dot.');
+      return;
+    }
+    setRequestBusy(true);
+    setRequestError(null);
+    try {
+      const rawLat = liveCurrentCoords?.lat ?? participant?.approxLat ?? draftWish?.approxLat ?? selectedCountry.lat;
+      const rawLng = liveCurrentCoords?.lng ?? participant?.approxLng ?? draftWish?.approxLng ?? selectedCountry.lng;
+      const location = blurCoordinates(rawLat, rawLng);
+      const senderName = participant?.nameOnGlobeConsent
+        ? (participant.publicDotName || user.displayName?.split(' ')[0])
+        : undefined;
+      await createConnectionRequest({
+        senderUid: user.uid,
+        ...(senderName ? { senderName } : {}),
+        senderCity: liveCurrentCity || participant?.approxCity || draftWish?.city || selectedCountry.city,
+        senderCountryCode: participant?.countryCode || draftWish?.countryCode || selectedCountry.code,
+        senderLat: location.approxLat,
+        senderLng: location.approxLng,
+        recipientUid: selectedBeacon.uid,
+        message: requestMessage,
+      });
+      setRequestMessage('');
+      setSelectedBeaconNotice('Connection request sent.');
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Could not send the connection request.');
+    } finally {
+      setRequestBusy(false);
+    }
+  };
+
+  const handleRespondToRequest = async (
+    request: ConnectionRequest,
+    action: 'accepted' | 'declined' | 'blocked',
+  ) => {
+    if (!user) return;
+    setRequestBusy(true);
+    setRequestError(null);
+    try {
+      const rawLat = liveCurrentCoords?.lat ?? participant?.approxLat ?? draftWish?.approxLat ?? selectedCountry.lat;
+      const rawLng = liveCurrentCoords?.lng ?? participant?.approxLng ?? draftWish?.approxLng ?? selectedCountry.lng;
+      const location = blurCoordinates(rawLat, rawLng);
+      await respondToConnectionRequest({
+        requestId: request.id,
+        uid: user.uid,
+        action,
+        ...(action === 'accepted'
+          ? {
+              recipientName: recipientName.trim() || user.displayName?.split(' ')[0] || '',
+              recipientCity: liveCurrentCity || participant?.approxCity || draftWish?.city || selectedCountry.city,
+              recipientCountryCode: participant?.countryCode || draftWish?.countryCode || selectedCountry.code,
+              recipientLat: location.approxLat,
+              recipientLng: location.approxLng,
+            }
+          : {}),
+      });
+      setRecipientName('');
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : 'Could not update the connection request.');
+    } finally {
+      setRequestBusy(false);
+    }
+  };
 
   const handleGrantPaidNameOnGlobe = async () => {
     if (!user || !participant || !suggestedMemberName || savingHomeName) return;
@@ -464,6 +571,7 @@ export default function HomeView({
                     {t.canvasWishWord} #{viralSpot.wishNumber.toLocaleString()} · {viralSpot.city}
                   </span>
                 )}
+                {requestError && <p role="alert" className="text-xs text-rose-300">{requestError}</p>}
               </div>
             </div>
           </div>
@@ -475,24 +583,120 @@ export default function HomeView({
         <EarthGlobe
           markers={markers}
           userMarker={userBeacon}
-          dualArcs={dualArcs}
+          dualArcs={globeArcs}
           goldenAuraActive={goldenAuraActive}
           focusSpot={focusCoords}
           wishLaunchCount={wishLaunchCount}
           celebrationActive={isCelebration}
-          onSelectMarker={(m) =>
+          onSelectMarker={(m) => {
+            setSelectedBeacon(m);
+            setRequestError(null);
             setSelectedBeaconNotice(
               m.publicName
-                ? `${m.publicName} · ${m.countryCode} · ${m.hasWish ? t.beaconSealedLabel : t.beaconJoinedLabel}`
-                : `${t.participantBeaconLabel} (${m.countryCode}) · ${m.hasWish ? t.beaconSealedLabel : t.beaconJoinedLabel}`,
-            )
-          }
+                ? `${m.publicName} · ${m.countryCode}`
+                : `${t.participantBeaconLabel} (${m.countryCode})`,
+            );
+          }}
           t={t}
         />
         {selectedBeaconNotice && (
-          <p className="mt-1 text-xs text-emerald-300/90">{selectedBeaconNotice}</p>
+          <div className="mt-2 p-3 rounded-xl bg-slate-950/80 border border-white/10 space-y-2">
+            <p className="text-xs text-emerald-300/90">{selectedBeaconNotice}</p>
+            {user ? (
+              selectedBeacon?.uid !== user.uid ? (
+                <>
+                  {sentRequests.find((request) =>
+                    request.recipientUid === selectedBeacon?.uid,
+                  ) ? (() => {
+                    const existing = sentRequests.find((request) =>
+                      request.recipientUid === selectedBeacon?.uid,
+                    )!;
+                    return (
+                      <p className="text-xs text-slate-300">
+                        Request status: <strong className="text-amber-200">{existing.status}</strong>
+                        {existing.status === 'blocked' ? ' · This dot is unavailable.' : ''}
+                      </p>
+                    );
+                  })() : (
+                    <>
+                      <textarea
+                        value={requestMessage}
+                        maxLength={300}
+                        rows={2}
+                        onChange={(event) => setRequestMessage(event.target.value)}
+                        placeholder="Add a short message"
+                        className="w-full rounded-lg bg-slate-900 border border-white/10 p-2.5 text-xs text-white placeholder:text-slate-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={requestBusy}
+                        onClick={() => void handleSendConnectionRequest()}
+                        className="min-h-9 px-3.5 rounded-lg bg-amber-300 text-slate-950 text-xs font-bold disabled:opacity-60"
+                      >
+                        {requestBusy ? 'Sending…' : 'Send connection request'}
+                      </button>
+                    </>
+                  )}
+                </>
+              ) : (
+                <p className="text-xs text-slate-400">This is your dot.</p>
+              )
+            ) : (
+              <p className="text-xs text-slate-400">Sign in to send a connection request.</p>
+            )}
+          </div>
         )}
       </div>
+
+      {incomingRequests.filter((request) => request.status === 'pending').length > 0 && (
+        <section className="w-full max-w-xl mt-4 p-4 rounded-2xl bg-slate-950/80 border border-amber-400/25 space-y-3">
+          <h2 className="font-display text-sm font-bold text-amber-200">Connection requests</h2>
+          {incomingRequests.filter((request) => request.status === 'pending').map((request) => (
+            <div key={request.id} className="p-3 rounded-xl bg-slate-900/80 border border-white/10 space-y-3">
+              <p className="text-xs text-slate-300">
+                <strong className="text-white">{request.senderName || 'Someone'}</strong>
+                {' · '} {request.senderCity}
+              </p>
+              {request.message && (
+                <p className="text-sm text-slate-100">“{request.message}”</p>
+              )}
+              <input
+                value={recipientName}
+                maxLength={32}
+                onChange={(event) => setRecipientName(event.target.value)}
+                placeholder="Name shown on the connection (optional)"
+                className="w-full h-9 px-3 rounded-lg bg-slate-950 border border-white/10 text-xs text-white placeholder:text-slate-500"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={requestBusy}
+                  onClick={() => void handleRespondToRequest(request, 'accepted')}
+                  className="min-h-9 px-3 rounded-lg bg-emerald-300 text-slate-950 text-xs font-bold disabled:opacity-60"
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  disabled={requestBusy}
+                  onClick={() => void handleRespondToRequest(request, 'declined')}
+                  className="min-h-9 px-3 rounded-lg bg-slate-800 text-slate-200 text-xs font-bold disabled:opacity-60"
+                >
+                  Decline
+                </button>
+                <button
+                  type="button"
+                  disabled={requestBusy}
+                  onClick={() => void handleRespondToRequest(request, 'blocked')}
+                  className="min-h-9 px-3 rounded-lg border border-rose-400/40 text-rose-300 text-xs font-bold disabled:opacity-60"
+                >
+                  Block
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* Primary Call-To-Action + One-Tap WhatsApp Chain Prompt */}
       <div className="mt-4 sm:mt-5 w-full max-w-md flex flex-col items-center gap-2.5">
@@ -615,12 +819,12 @@ export default function HomeView({
             ))}
           </div>
 
-          {/* UTC + Visitor Local Time Conversion */}
+          {/* Local midnight across the visitor's country */}
           <div className="mt-5 pt-4 border-t border-white/8 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-300">
             <div className="flex flex-col sm:items-start gap-0.5">
-              <span className="text-slate-400">{t.utcLabel}</span>
+              <span className="text-slate-400">Local Midnight</span>
               <span className="font-mono-num text-amber-200 font-medium">
-                1 Jan 2027 · 00:00:00 UTC
+                1 Jan 2027 · 12:00 AM
               </span>
             </div>
 
@@ -646,7 +850,7 @@ export default function HomeView({
                 </select>
               </div>
               <span className="font-mono-num text-emerald-300 font-medium">
-                {formatInZone(settings.eventTimestampUtc, selectedCountry.timezone)} ({selectedCountry.timezone})
+                1 Jan 2027 · 12:00 AM ({selectedCountry.timezone})
               </span>
             </div>
           </div>
@@ -671,7 +875,7 @@ export default function HomeView({
                 >
                   <span className="text-slate-300 truncate">{city.label}</span>
                   <span className="font-mono-num text-slate-100 shrink-0">
-                    {formatInZone(settings.eventTimestampUtc, city.tz)}
+                    1 Jan 2027 · 12:00 AM
                   </span>
                 </div>
               ))}

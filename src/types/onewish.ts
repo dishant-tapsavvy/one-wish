@@ -407,6 +407,27 @@ export interface WishInvite {
   acceptedAt?: string;
 }
 
+export interface ConnectionRequest {
+  id: string;
+  senderUid: string;
+  senderName?: string;
+  senderCity: string;
+  senderCountryCode: string;
+  senderLat: number;
+  senderLng: number;
+  recipientUid: string;
+  recipientName?: string;
+  recipientCity?: string;
+  recipientCountryCode?: string;
+  recipientLat?: number;
+  recipientLng?: number;
+  message: string;
+  status: 'pending' | 'accepted' | 'declined' | 'blocked';
+  blockedByUid?: string;
+  createdAt: string;
+  respondedAt?: string;
+}
+
 export interface SimpleWish {
   uid: string;
   text: string;

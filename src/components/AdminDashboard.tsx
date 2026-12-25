@@ -652,7 +652,7 @@ export default function AdminDashboard({
             <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
               <div className="text-xs text-slate-300">
                 <strong className="text-amber-300">2027 Celebration Preview (Admin Testing Only):</strong>{' '}
-                Preview how the globe & listening feed transform at 00:00 UTC 1 Jan 2027.
+                Preview how the globe & listening feed transform at local midnight on 1 Jan 2027.
               </div>
               <button
                 type="button"

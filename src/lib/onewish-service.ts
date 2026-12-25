@@ -41,6 +41,7 @@ import {
   type Wish,
   type WishInvite,
   type SimpleWish,
+  type ConnectionRequest,
   type WishCategory,
 } from '../types/onewish.ts';
 
@@ -1173,7 +1174,7 @@ export async function submitOrUpdateWish(params: {
         uid: params.uid,
         type: 'wish_scheduled',
         title: 'Wish Scheduled for 2027',
-        message: 'Your wish is sealed and scheduled for the 1 January 2027 00:00 UTC global moment.',
+        message: 'Your wish is sealed and scheduled to arrive at local midnight on 1 January 2027.',
         read: false,
         createdAt: now,
       });
@@ -1974,4 +1975,142 @@ export function subscribeToMyWishInvites(
       acceptedUnsubscribe();
     };
   }
+
+export async function createConnectionRequest(params: {
+  senderUid: string;
+  senderName?: string;
+  senderCity: string;
+  senderCountryCode: string;
+  senderLat: number;
+  senderLng: number;
+  recipientUid: string;
+  message: string;
+}): Promise<ConnectionRequest> {
+  if (params.senderUid === params.recipientUid) throw new Error('You cannot connect to your own dot.');
+  const requestId = `${params.senderUid}_${params.recipientUid}`;
+  const requestRef = doc(db, 'connection_requests', requestId);
+  const now = new Date().toISOString();
+  const request: ConnectionRequest = {
+    id: requestId,
+    senderUid: params.senderUid,
+    ...(params.senderName?.trim() ? { senderName: params.senderName.trim().slice(0, 32) } : {}),
+    senderCity: params.senderCity.trim().slice(0, 80),
+    senderCountryCode: params.senderCountryCode.toUpperCase().slice(0, 2),
+    senderLat: Number(params.senderLat.toFixed(2)),
+    senderLng: Number(params.senderLng.toFixed(2)),
+    recipientUid: params.recipientUid,
+    message: params.message.trim().slice(0, 300),
+    status: 'pending',
+    createdAt: now,
+  };
+  try {
+    await runTransaction(db, async (transaction) => {
+      const existing = await transaction.get(requestRef);
+      if (existing.exists()) {
+        const previous = existing.data() as ConnectionRequest;
+        throw new Error(
+          previous.status === 'blocked'
+            ? 'This connection is unavailable.'
+            : previous.status === 'accepted'
+              ? 'You are already connected.'
+              : 'A request is already pending.',
+        );
+      }
+      transaction.set(requestRef, request);
+    });
+    return request;
+  } catch (error) {
+    if (error instanceof Error && (
+      error.message === 'This connection is unavailable.' ||
+      error.message === 'You are already connected.' ||
+      error.message === 'A request is already pending.' ||
+      error.message === 'You cannot connect to your own dot.'
+    )) throw error;
+    handleFirestoreError(error, OperationType.CREATE, `connection_requests/${requestId}`);
+  }
+}
+
+export function subscribeToConnectionRequests(
+  uid: string,
+  onChange: (requests: ConnectionRequest[]) => void,
+  onError: (error: Error) => void,
+): () => void {
+  let sentRequests: ConnectionRequest[] = [];
+  let receivedRequests: ConnectionRequest[] = [];
+  const publish = () => {
+    const requests = new Map<string, ConnectionRequest>();
+    [...sentRequests, ...receivedRequests].forEach((request) => requests.set(request.id, request));
+    onChange(Array.from(requests.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  };
+  const sentUnsubscribe = onSnapshot(
+    query(collection(db, 'connection_requests'), where('senderUid', '==', uid), limit(100)),
+    (snapshot) => {
+      sentRequests = snapshot.docs.map((item) => item.data() as ConnectionRequest);
+      publish();
+    },
+    onError,
+  );
+  const receivedUnsubscribe = onSnapshot(
+    query(collection(db, 'connection_requests'), where('recipientUid', '==', uid), limit(100)),
+    (snapshot) => {
+      receivedRequests = snapshot.docs.map((item) => item.data() as ConnectionRequest);
+      publish();
+    },
+    onError,
+  );
+  return () => {
+    sentUnsubscribe();
+    receivedUnsubscribe();
+  };
+}
+
+export async function respondToConnectionRequest(params: {
+  requestId: string;
+  uid: string;
+  action: 'accepted' | 'declined' | 'blocked';
+  recipientName?: string;
+  recipientCity?: string;
+  recipientCountryCode?: string;
+  recipientLat?: number;
+  recipientLng?: number;
+}): Promise<ConnectionRequest> {
+  const requestRef = doc(db, 'connection_requests', params.requestId);
+  const now = new Date().toISOString();
+  try {
+    return await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(requestRef);
+      if (!snapshot.exists()) throw new Error('This connection request no longer exists.');
+      const existing = snapshot.data() as ConnectionRequest;
+      if (existing.recipientUid !== params.uid) throw new Error('Only the recipient can respond.');
+      if (existing.status !== 'pending') throw new Error('This request has already been answered.');
+
+      const update: DocumentData = {
+        status: params.action,
+        respondedAt: now,
+      };
+      if (params.action === 'accepted') {
+        update.recipientName = params.recipientName?.trim().slice(0, 32) || deleteField();
+        update.recipientCity = (params.recipientCity || '').trim().slice(0, 80);
+        update.recipientCountryCode = (params.recipientCountryCode || '').toUpperCase().slice(0, 2);
+        update.recipientLat = Number((params.recipientLat ?? 0).toFixed(2));
+        update.recipientLng = Number((params.recipientLng ?? 0).toFixed(2));
+      }
+      if (params.action === 'blocked') update.blockedByUid = params.uid;
+      transaction.update(requestRef, update);
+      return {
+        ...existing,
+        ...update,
+        status: params.action,
+        respondedAt: now,
+      } as ConnectionRequest;
+    });
+  } catch (error) {
+    if (error instanceof Error && [
+      'This connection request no longer exists.',
+      'Only the recipient can respond.',
+      'This request has already been answered.',
+    ].includes(error.message)) throw error;
+    handleFirestoreError(error, OperationType.UPDATE, `connection_requests/${params.requestId}`);
+  }
+}
 

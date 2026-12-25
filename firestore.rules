@@ -399,8 +399,8 @@ service cloud.firestore {
 
     match /wishes/{uid} {
       allow get: if isValidId(uid) && (
+        (isSignedIn() && request.auth.uid == uid) ||
         (existing().isPublic == true && (existing().status == 'scheduled' || existing().status == 'released')) ||
-        (isSignedIn() && existing().uid == request.auth.uid) ||
         isAdmin()
       );
       allow list: if (existing().isPublic == true && (existing().status == 'scheduled' || existing().status == 'released')) ||
@@ -650,6 +650,53 @@ service cloud.firestore {
         incoming().text is string && incoming().text.size() >= 3 && incoming().text.size() <= 1000 &&
         isValidIsoDate(incoming().updatedAt) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+    }
+
+    match /connection_requests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() &&
+        (existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid);
+      allow list: if isSignedIn() &&
+        (existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid);
+      allow create: if isValidId(requestId) && isSignedIn() &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().recipientUid is string &&
+        incoming().recipientUid != request.auth.uid &&
+        incoming().id == requestId &&
+        incoming().status == 'pending' &&
+        incoming().keys().hasAll([
+          'id', 'senderUid', 'senderCity', 'senderCountryCode', 'senderLat', 'senderLng',
+          'recipientUid', 'message', 'status', 'createdAt'
+        ]) &&
+        incoming().senderCity is string && incoming().senderCity.size() >= 1 && incoming().senderCity.size() <= 80 &&
+        incoming().senderCountryCode is string && incoming().senderCountryCode.matches('^[A-Z]{2}$') &&
+        incoming().senderLat is number && incoming().senderLat >= -90 && incoming().senderLat <= 90 &&
+        incoming().senderLng is number && incoming().senderLng >= -180 && incoming().senderLng <= 180 &&
+        (!('senderName' in incoming()) || (incoming().senderName is string && incoming().senderName.size() <= 32)) &&
+        incoming().message is string && incoming().message.size() <= 300 &&
+        isValidIsoDate(incoming().createdAt);
+      allow update: if isValidId(requestId) && isSignedIn() &&
+        existing().recipientUid == request.auth.uid &&
+        existing().status == 'pending' &&
+        incoming().id == existing().id &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().message == existing().message &&
+        incoming().createdAt == existing().createdAt &&
+        isValidIsoDate(incoming().respondedAt) &&
+        (
+          incoming().status == 'declined' ||
+          incoming().status == 'blocked' ||
+          (
+            incoming().status == 'accepted' &&
+            (!('recipientName' in incoming()) ||
+              (incoming().recipientName is string && incoming().recipientName.size() >= 1 && incoming().recipientName.size() <= 32)) &&
+            incoming().recipientCity is string && incoming().recipientCity.size() >= 1 && incoming().recipientCity.size() <= 80 &&
+            incoming().recipientCountryCode is string && incoming().recipientCountryCode.matches('^[A-Z]{2}$') &&
+            incoming().recipientLat is number && incoming().recipientLat >= -90 && incoming().recipientLat <= 90 &&
+            incoming().recipientLng is number && incoming().recipientLng >= -180 && incoming().recipientLng <= 180
+          )
+        ) &&
+        (incoming().status != 'blocked' || incoming().blockedByUid == request.auth.uid);
     }
 
     match /wish_invites/{inviteId} {

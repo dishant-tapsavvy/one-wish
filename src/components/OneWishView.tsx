@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Shield,
   Sparkles,
+  CalendarDays,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { authFetch } from '../lib/firebase.ts';
@@ -138,6 +139,7 @@ interface OneWishViewProps {
   gatewayStatus: PaymentGatewayStatus;
   language: SupportedLang;
   celebrationActive: boolean;
+  serverNowMs?: number;
   onSignIn: () => void;
   onParticipantUpdated: (p: Participant) => void;
   onWishUpdated: (w: Wish, isNew: boolean) => void;
@@ -182,6 +184,7 @@ export default function OneWishView({
   gatewayStatus,
   language,
   celebrationActive,
+  serverNowMs = Date.now(),
   onSignIn,
   onParticipantUpdated,
   onWishUpdated,
@@ -1213,6 +1216,45 @@ export default function OneWishView({
   const myPromoReferralCode =
     resolvedWishCode || participant?.referralCode || freeReferralCode || '';
   const hasPlacedWish = Boolean(myWish || draftWish);
+  const localMidnightTargetMs = useMemo(
+    () => new Date(2027, 0, 1, 0, 0, 0, 0).getTime(),
+    [],
+  );
+  const wishCountdown = useMemo(() => {
+    const diff = Math.max(0, localMidnightTargetMs - serverNowMs);
+    const totalSeconds = Math.floor(diff / 1000);
+    return {
+      reached: diff <= 0,
+      days: Math.floor(totalSeconds / 86400),
+      hours: Math.floor((totalSeconds % 86400) / 3600),
+      minutes: Math.floor((totalSeconds % 3600) / 60),
+      seconds: totalSeconds % 60,
+    };
+  }, [localMidnightTargetMs, serverNowMs]);
+  const handleDownloadCalendarReminder = () => {
+    const calendar = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//WISH TOGETHER//January Wish//EN',
+      'BEGIN:VEVENT',
+      'UID:wish-together-2027@onewish',
+      'DTSTAMP:20261224T000000Z',
+      'DTSTART:20270101T000000',
+      'DTEND:20270101T003000',
+      'SUMMARY:WISH TOGETHER - Your 2027 wish arrives',
+      'DESCRIPTION:Open WISH TOGETHER and see wishes arriving worldwide.',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const url = URL.createObjectURL(new Blob([calendar], { type: 'text/calendar;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'wish-together-2027.ics';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
   const isPaidParticipant = Boolean(
     participant && participant.paymentStatus === 'paid' && !participant.suspended,
   );
@@ -2088,40 +2130,47 @@ export default function OneWishView({
         />
       )}
 
-      {/* OPTIONAL JAN 1 REMINDER & CLOUD SYNC (ONLY AFTER WRITING WISH) */}
-      {hasPlacedWish && !user && (
+      {/* LOCAL-MIDNIGHT COUNTDOWN & CALENDAR REMINDER (AFTER WRITING WISH) */}
+      {hasPlacedWish && (
         <section className="p-5 sm:p-6 rounded-3xl bg-slate-900/65 border border-white/10 space-y-4">
           <div className="flex items-start gap-3">
             <Bell className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
             <div>
               <h3 className="font-display text-base sm:text-lg font-bold text-white">
-                {t.wantReminderJan1}
+                {wishCountdown.reached ? 'Your local 2027 moment has arrived.' : 'Your wish countdown'}
               </h3>
-              <p className="mt-1 text-xs sm:text-sm text-slate-300">{t.reminderDesc}</p>
+              <p className="mt-1 text-xs sm:text-sm text-slate-300">
+                {wishCountdown.reached
+                  ? 'Wishes are now arriving in their own local-time windows.'
+                  : 'Your wish will join the world at 12:00 AM on 1 January 2027 in your local time.'}
+              </p>
             </div>
           </div>
 
+          {!wishCountdown.reached && (
+            <div className="grid grid-cols-4 gap-2">
+              {[
+                { value: wishCountdown.days, label: t.days },
+                { value: wishCountdown.hours, label: t.hours },
+                { value: wishCountdown.minutes, label: t.minutes },
+                { value: wishCountdown.seconds, label: t.seconds },
+              ].map((unit) => (
+                <div key={unit.label} className="rounded-xl bg-slate-950/80 border border-white/10 py-3 text-center">
+                  <p className="text-xl font-bold text-white">{String(unit.value).padStart(2, '0')}</p>
+                  <p className="mt-1 text-[10px] tracking-wider text-slate-400">{unit.label}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="flex flex-col sm:flex-row gap-2.5">
-            <input
-              type="email"
-              value={reminderEmail}
-              onChange={(e) => setReminderEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="flex-1 h-11 px-3.5 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-amber-400"
-            />
             <button
               type="button"
-              onClick={handleSaveReminder}
-              className="min-h-11 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-200 cursor-pointer"
+              onClick={handleDownloadCalendarReminder}
+              className="min-h-11 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-amber-200 inline-flex items-center justify-center gap-2 cursor-pointer"
             >
-              {reminderSaved ? t.reminderSaved : t.saveReminderEmail}
-            </button>
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="min-h-11 px-5 rounded-xl bg-amber-400/15 border border-amber-400/45 hover:bg-amber-400/25 text-xs font-semibold text-amber-200 cursor-pointer"
-            >
-              {t.signInWithGoogle}
+              <CalendarDays className="w-4 h-4" />
+              Add 1 January to my calendar
             </button>
           </div>
         </section>
